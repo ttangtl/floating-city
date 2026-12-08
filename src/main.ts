@@ -1,13 +1,13 @@
 import './style.css';
 import {
-  RES, RES_IDS, BUILDABLE, QUESTS, SITES, EAT_PER_MIN, DRINK_PER_MIN, HQ_MAX, DAY_LEN, HARBOR_SPEED, HARBOR_LOOT,
-  def, levelCost, workersAt, type Cost, type Res, type BType,
+  RES, RES_IDS, BUILDABLE, QUESTS, SITES, HQ_MAX, DAY_LEN, HARBOR_SPEED, HARBOR_LOOT, HQ_NEED_LV, LEVEL_MAX, AUTO_LV, XP,
+  def, levelCost, workersAt, xpNeed, levelCoins, queueCap, wishCap, type Cost, type Res, type BType,
 } from './data';
 import {
   S, rt, load, save, resetGame, tick, hqLevel, housing, storageCap, moraleMax, staffing, idleWorkers, bufCap, ratePerMin,
   canAfford, canBuildType, canPlace, freeTile, startBuild, upgradeCheck, startUpgrade, demolish, buildingAt, isRaft, collect, countOf,
   canRaft, buyRaft, nextRaftCost, fulfill, skipOrder, orderReady, questProgress, claimQuest, builders, busyBuilders, working,
-  atHome, awayCrew, orderHook, leaderGo,
+  awayCrew, orderHook, leaderGo, grantWish, enqueue, maxBatch, toggleAuto, canAuto, isWorkshop,
   harbor, siteTrips, siteDone, siteUnlocked, expedTime, expedCheck, startExped, claimExped,
   type Building,
 } from './game';
@@ -56,7 +56,8 @@ function dayText() {
   return `第 ${Math.floor(S.clock / DAY_LEN) + 1} 天 · ${part}`;
 }
 function renderHUD() {
-  $('#hqbadge b').textContent = String(hqLevel());
+  $('#hqbadge b').textContent = String(S.level);
+  $('#xpbar').style.width = `${S.level >= LEVEL_MAX ? 100 : Math.min(100, (S.xp / xpNeed(S.level)) * 100)}%`;
   const pop = $('#pop'), coins = $('#coins');
   pop.innerHTML = `<img src="${iconURL('pop')}" alt=""><b>${S.pop}</b><small>/${housing()}</small>`;
   coins.innerHTML = `<img src="${iconURL('coins')}" alt=""><b>${S.coins}</b>`;
@@ -66,7 +67,7 @@ function renderHUD() {
   bar.style.width = `${m}%`;
   bar.className = m < 30 ? 'low' : m < 55 ? 'mid' : '';
   $('#moraleicon').innerHTML = `<img src="${iconURL('morale')}" alt="">`;
-  $('#moraletext').textContent = rt.hungry && rt.thirsty ? '又饿又渴！' : rt.hungry ? '没饭吃了！' : rt.thirsty ? '没水喝了！' : `士气 ${m}`;
+  $('#moraletext').textContent = `士气 ${m}`;
   $('#daytext').textContent = dayText();
 
   const cap = storageCap();
@@ -77,7 +78,6 @@ function renderHUD() {
     const v = Math.floor(S.res[r]);
     el.querySelector('b')!.textContent = String(v);
     el.classList.toggle('full', v >= cap);
-    el.classList.toggle('low', (r === 'meal' || r === 'water') && v < 5);
     bumpIf(r, v, el);
   }
 
@@ -132,7 +132,7 @@ function renderSheet(force = false) {
 function info(t: BType) {
   const d = def(t);
   if (d.produce) return `产出 ${ico(d.produce.res, 'ico sm')} ${d.produce.perMin}/分 · ${d.workers}人`;
-  if (d.convert) return `${Object.entries(d.convert.from).map(([k, v]) => `${v}${ico(k as Res, 'ico sm')}`).join('')} → 1${ico(d.convert.res, 'ico sm')} · ${d.workers}人`;
+  if (d.convert) return `下单生产：${Object.entries(d.convert.from).map(([k, v]) => `${v}${ico(k as Res, 'ico sm')}`).join('')} → 1${ico(d.convert.res, 'ico sm')} · ${d.workers}人`;
   if (d.housing) return `住 ${d.housing} 人`;
   if (d.storage) return `仓储 +${d.storage}`;
   if (d.morale) return `士气上限 +${d.morale}`;
@@ -143,10 +143,10 @@ function info(t: BType) {
 function buildHTML() {
   const cards = BUILDABLE.map(t => {
     const d = def(t), chk = canBuildType(t), max = d.max(hqLevel());
-    const locked = hqLevel() < d.unlockHq;
+    const locked = S.level < d.unlockLv;
     return `<button class="card ${chk.ok ? '' : 'no'}" data-act="pick" data-id="${t}">
       <div class="pic">${bimg(t)}</div>
-      ${locked ? `<span class="lock">🔒 指挥塔 ${d.unlockHq} 级</span>` : ''}
+      ${locked ? `<span class="lock">🔒 营地 ${d.unlockLv} 级</span>` : ''}
       <div class="nm">${d.name}<small>${countOf(t)}/${max}</small></div>
       <div class="d">${info(t)}</div>
       <div class="cost">${costHTML(levelCost(t, 1))}</div></button>`;
@@ -165,12 +165,12 @@ function ordersHTML() {
         const ok = S.res[it.res] >= it.n;
         return `<span class="it ${ok ? 'ok' : 'no'}">${ico(it.res, 'ico lg')}${Math.floor(Math.min(S.res[it.res], 9999))}/${it.n}</span>`;
       }).join('')}</div>
-      <div class="foot"><span class="rw">报酬 ${ico('coins')} ${o.reward}</span>
+      <div class="foot"><span class="rw">${ico('coins')} ${o.reward} <span class="xp">${ico('xp')}${XP.order(o.reward)}</span></span>
         <button class="btn ghost" data-act="skip" data-id="${i}">换一个</button>
         <button class="btn go" data-act="deliver" data-id="${i}" ${ready ? '' : 'disabled'}>交付</button></div></div>`;
   }).join('');
-  return `${head('补给订单')}${rows}
-    <p class="tip">路过的船队想换点物资。交付后拿金币；注意别把鱼餐和淡水交光了，大家还要吃喝。</p>`;
+  return `${head('货轮订单')}${rows}
+    <p class="tip">路过的货轮想换点物资。交付后拿金币和经验；经验攒够营地就升级，解锁新建筑。</p>`;
 }
 
 function exploreHTML() {
@@ -178,8 +178,8 @@ function exploreHTML() {
   let top: string;
   if (!hb) {
     top = `<p class="tip warn">${countOf('harbor') ? '探索码头还在施工，建好就能出海。'
-      : hqLevel() >= def('harbor').unlockHq ? '还没有码头。去「建造」里盖一座<b>探索码头</b>，就能派船出海。'
-        : `指挥塔升到 ${def('harbor').unlockHq} 级后，可以建造<b>探索码头</b>派船出海。`}</p>`;
+      : S.level >= def('harbor').unlockLv ? '还没有码头。去「建造」里盖一座<b>探索码头</b>，就能派船出海。'
+        : `营地升到 ${def('harbor').unlockLv} 级后，可以建造<b>探索码头</b>派船出海。`}</p>`;
   } else if (loot) {
     top = `<div class="exnow ready"><img src="${boatURL()}" alt=""><div class="t"><b>船回来了！</b><small>${SITES[loot.site].name} · 货还在船上</small></div>
       <button class="btn go" data-act="unload">卸货</button></div>`;
@@ -219,35 +219,26 @@ function exploreHTML() {
 }
 
 function cityHTML() {
-  const staff = staffing();
-  let mealIn = 0, waterIn = 0;
-  for (const b of S.buildings) {
-    if (!working(b)) continue;
-    const d = def(b.type);
-    if (d.convert?.res === 'meal') mealIn += ratePerMin(b, staff);
-    if (d.produce?.res === 'water') waterIn += ratePerMin(b, staff);
-  }
-  const eat = atHome() * EAT_PER_MIN, drink = atHome() * DRINK_PER_MIN;
-  const row = (k: Res, name: string, inn: number, out: number) => {
-    const net = inn - out;
-    return `${ico(k)}<span>${name}</span><b class="${net >= 0 ? 'plus' : 'minus'}">${net >= 0 ? '+' : ''}${net.toFixed(1)}/分</b>
-      <span></span><small style="color:var(--ink-soft)">产 ${inn.toFixed(1)} · 耗 ${out.toFixed(1)}</small><span></span>`;
-  };
+  const nextHq = hqLevel() + 1;
+  const unlocks = BUILDABLE.filter(t => def(t).unlockLv > S.level).sort((a, b) => def(a).unlockLv - def(b).unlockLv).slice(0, 3)
+    .map(t => `<span>${def(t).name} <b>${def(t).unlockLv} 级</b></span>`).join('');
   return `${head('我的浮城')}
+    <div class="lvcard"><div class="lvnum">${S.level}<small>级</small></div><div class="t"><b>营地等级</b>
+      <small>${S.level >= LEVEL_MAX ? '已经满级' : `经验 ${Math.floor(S.xp)}/${xpNeed(S.level)} · 升级送 ${levelCoins(S.level + 1)} 金币`}</small>
+      <div class="qbar"><i style="width:${S.level >= LEVEL_MAX ? 100 : (S.xp / xpNeed(S.level)) * 100}%"></i></div></div></div>
+    <p class="tip" style="margin:0 2px 8px">经验来自：满足居民心愿、交货轮订单、做任务、盖楼升级、出海和打捞。${unlocks ? `接下来解锁：<span class="unl">${unlocks}</span>` : ''}${nextHq <= HQ_MAX ? `　指挥塔 ${nextHq} 级需要营地 ${HQ_NEED_LV[nextHq]} 级。` : ''}</p>
     <div class="stats">
       <div><b>${S.pop}/${housing()}</b><small>幸存者${awayCrew() ? ` · ${awayCrew()} 人出海` : ''}</small></div>
       <div><b>${idleWorkers()}</b><small>闲着的人</small></div>
       <div><b>${Math.round(S.morale)}/${moraleMax()}</b><small>士气</small></div>
       <div><b>${storageCap()}</b><small>仓储上限</small></div>
       <div><b>${S.rafts.length}</b><small>木筏</small></div>
-      <div><b>${S.stats.orders}</b><small>完成订单</small></div>
+      <div><b>${S.stats.wishes}</b><small>满足心愿</small></div>
+      <div><b>${S.stats.orders}</b><small>货轮订单</small></div>
       <div><b>${S.stats.salvaged}</b><small>打捞</small></div>
-      <div><b>${S.stats.rescued}</b><small>救起的人</small></div>
       <div><b>${S.stats.trips}</b><small>出海</small></div>
     </div>
-    <div class="sub">吃喝收支（每分钟）</div>
-    <div class="flow">${row('meal', '鱼餐', mealIn, eat)}${row('water', '淡水', waterIn, drink)}</div>
-    <p class="tip">吃饱喝足，士气才会涨；士气够高、帐篷有空位，就会有新的幸存者来投奔，海上漂来的落水者也能救上来。士气越高，大家干活越快。缺吃少喝士气会暴跌，人还会离开。</p>
+    <p class="tip">居民头上会冒出心愿气泡（现在最多同时 ${wishCap(S.level)} 个），点一下把东西给他：涨经验、涨士气，还有点金币。士气越高大家干活越快；不理也没关系，过一阵心愿会自己消失，不会有人饿着或离开。</p>
     <div class="sub">设置</div>
     <div class="row"><div class="main"><b>音效</b></div><button class="toggle ${audio.sound ? 'on' : ''}" data-act="sound"><i></i></button></div>
     <div class="row"><div class="main"><b>背景音乐</b></div><button class="toggle ${audio.music ? 'on' : ''}" data-act="music"><i></i></button></div>
@@ -261,25 +252,42 @@ function buildingHTML(b: Building) {
   if (b.build) {
     body = `<div class="uprow"><span>${b.level ? `正在升到 Lv${b.build.to}` : '正在建造'}<small>还要 ${fmtTime(Math.ceil(b.build.left))}${rt.leader.helping === b.uid ? ' · 队长在帮忙，快一半' : ''}</small></span></div>`;
   }
-  if (d.produce || d.convert) {
+  if (isWorkshop(b) && d.convert) {
     const need = workersAt(b.type, Math.max(1, b.level)), got = staff.get(b.uid) ?? 0;
-    const res = (d.produce?.res ?? d.convert?.res)!;
-    const stalled = d.convert && !canAfford(d.convert.from) && b.buffer < bufCap(b);
+    const res = d.convert.res, q = b.queue ?? 0, cap = queueCap(b.level), room = maxBatch(b);
+    const rate = ratePerMin(b, staff), secs = rate > 0 ? Math.max(1, Math.round(60 / rate)) : 0;
+    const full = S.res[res] >= storageCap();
+    const recipe = Object.entries(d.convert.from).map(([k, v]) => `${v}${ico(k as Res)}`).join(' ');
+    body += `<div class="stats">
+      <div><b>${secs ? `${secs}秒` : '停工'}</b><small>做一份${RES[res].name}</small></div>
+      <div><b style="color:${got < need ? 'var(--red)' : 'inherit'}">${got}/${need}</b><small>工人</small></div>
+      <div><b>${q}/${cap}</b><small>排队中</small></div></div>
+      ${b.level ? `<div class="craft"><div class="rc">${recipe}<span class="arrow">▸</span>1${ico(res)}</div>
+        <button class="btn ${room >= 2 ? '' : 'go'}" data-act="make" data-id="1" ${room >= 1 ? '' : 'disabled'}>做 1 份</button>
+        ${room >= 2 ? `<button class="btn go" data-act="make" data-id="99">做 ${room} 份</button>` : ''}</div>
+      ${q ? `<div class="qbar big"><i style="width:${Math.min(100, b.prog * 100)}%"></i></div>` : ''}
+      ${room < 1 && q < cap ? `<p class="tip" style="margin:0 2px 8px;color:var(--red)">原料不够：${lackText(d.convert.from) || '排满了'}</p>` : ''}
+      ${canAuto(b) ? `<div class="row"><div class="main"><b>循环生产</b><small>排队空了自己接着做，直到原料用完</small></div><button class="toggle ${b.auto ? 'on' : ''}" data-act="auto"><i></i></button></div>`
+        : `<p class="tip" style="margin:0 2px 8px">升到 Lv${AUTO_LV} 可以开「循环生产」，不用每次手动下单。</p>`}` : ''}
+      ${got < need ? `<p class="tip" style="margin:0 2px 8px;color:var(--red)">人手不够，做得慢。多搭帐篷让更多人来。</p>` : ''}
+      ${full ? `<p class="tip" style="margin:0 2px 8px;color:var(--red)">${RES[res].name}的仓库满了，没地方放。建仓库或升级指挥塔。</p>` : ''}
+      ${b.buffer >= 1 && !full ? `<button class="btn go big" data-act="collect" style="margin-bottom:10px">直接收走 ${Math.floor(b.buffer)} ${RES[res].name}</button>` : ''}`;
+  } else if (d.produce) {
+    const need = workersAt(b.type, Math.max(1, b.level)), got = staff.get(b.uid) ?? 0;
+    const res = d.produce.res;
     const full = S.res[res] >= storageCap();
     body += `<div class="stats">
       <div><b>${ratePerMin(b, staff).toFixed(1)}</b><small>${RES[res].name}/分</small></div>
       <div><b style="color:${got < need ? 'var(--red)' : 'inherit'}">${got}/${need}</b><small>工人</small></div>
       <div><b>${Math.floor(b.buffer)}/${bufCap(b)}</b><small>等着搬走</small></div></div>
-      ${d.convert ? `<p class="tip" style="margin:0 2px 8px">每做 1 份${RES[res].name}消耗 ${Object.entries(d.convert.from).map(([k, v]) => `${v} ${RES[k as Res].name}`).join('、')}${stalled ? ' · <b style="color:var(--red)">原料不够，停工了</b>' : ''}</p>` : ''}
       ${got < need ? `<p class="tip" style="margin:0 2px 8px;color:var(--red)">人手不够，产量打折。多搭帐篷让更多人来。</p>` : ''}
       ${full ? `<p class="tip" style="margin:0 2px 8px;color:var(--red)">${RES[res].name}的仓库满了，没地方放。建仓库或升级指挥塔。</p>`
         : `<p class="tip" style="margin:0 2px 8px">工人会自己把货搬去最近的指挥塔或仓库，离得近搬得快。</p>`}
       ${b.buffer >= 1 && !full ? `<button class="btn go big" data-act="collect" style="margin-bottom:10px">直接收走 ${Math.floor(b.buffer)} ${RES[res].name}</button>` : ''}`;
   } else if (b.type === 'hq') {
-    const next = BUILDABLE.filter(t => def(t).unlockHq === b.level + 1).map(t => def(t).name);
     body += `<div class="stats">
       <div><b>${housing()}</b><small>总床位</small></div><div><b>${storageCap()}</b><small>仓储</small></div><div><b>${builders()}</b><small>工匠</small></div></div>
-      <p class="tip" style="margin:0 2px 8px">${d.desc}。${b.level < HQ_MAX ? `升到 ${b.level + 1} 级：其他建筑上限 +1 级${next.length ? `，解锁 ${next.join('、')}` : ''}${b.level + 1 === 3 ? '，多一个工匠' : ''}，打捞多拿两成。` : ''}</p>`;
+      <p class="tip" style="margin:0 2px 8px">${d.desc}。${b.level < HQ_MAX ? `升到 ${b.level + 1} 级：其他建筑上限 +1 级、每种能多盖${b.level + 1 === 3 ? '，多一个工匠' : ''}，打捞多拿两成。需要营地 ${HQ_NEED_LV[b.level + 1]} 级（现在 ${S.level} 级）。` : ''}</p>`;
   } else if (b.type === 'harbor') {
     const state = S.exped ? '出海中' : S.expedLoot ? '等卸货' : '停泊';
     body += `<div class="stats">
@@ -376,6 +384,13 @@ sheet.addEventListener('click', e => {
   }
   if (act === 'deliver') { if (fulfill(Number(id))) { sfx.claim(); save(); renderSheet(true); } }
   if (act === 'skip') { skipOrder(Number(id)); renderSheet(true); }
+  if (act === 'make' && b) {
+    const n = enqueue(b, Number(id));
+    if (n) { sfx.build(); hint(`${def(b.type).name}开工：${n} 份${RES[def(b.type).convert!.res].name}`); save(); }
+    else hint(lackText(def(b.type).convert!.from) || '排满了，等做完再下单', 'bad');
+    renderSheet(true);
+  }
+  if (act === 'auto' && b) { toggleAuto(b); sfx.tap(); save(); renderSheet(true); }
   if (act === 'chart') { setMode('none'); openTab('explore'); }
   if (act === 'unload') unload();
   if (act === 'depart') {
@@ -443,10 +458,20 @@ function tapAt(x: number, y: number) {
   for (const p of hits.pins) if (Math.hypot(x - p.x, y - p.y) < p.r) {
     if (p.kind === 'loot') return unload();
     const b = S.buildings.find(q => q.uid === p.uid);
+    if (b && p.kind === 'idle') { // 闲着的工坊：一下排满
+      const n = enqueue(b, 99);
+      if (n) { sfx.build(); hint(`${def(b.type).name}开工：${n} 份${RES[def(b.type).convert!.res].name}`); save(); }
+      return;
+    }
     if (b) collect(b);
     return;
   }
-  for (const o of hits.orders) if (x > o.x && x < o.x + o.w && y > o.y - 6 && y < o.y + o.h + 10) { setMode('none'); openTab('orders'); return; }
+  // 居民的心愿气泡
+  for (const w of hits.wishes) if (Math.hypot(x - w.x, y - w.y) < w.r) {
+    const chk = grantWish(w.id);
+    if (!chk.ok && chk.why) hint(chk.why, 'bad');
+    return;
+  }
 
   // 海上的漂流物：让队长去捞（离手指最近的那件）
   if (view.mode === 'none') {
@@ -492,7 +517,17 @@ rt.onEvent = ev => {
   else if (ev.e === 'full') hint(`${RES[ev.res].name}仓库满了！建仓库或升级指挥塔`, 'bad');
   else if (ev.e === 'built') { sfx.upgrade(); hint(`${def(ev.b.type).name}${ev.b.level > 1 ? `升到 Lv${ev.b.level}` : '建好了'}！`); save(); }
   else if (ev.e === 'arrive') { sfx.pop(); hint('一位新的幸存者划船来投奔了'); }
-  else if (ev.e === 'leave') hint('有幸存者受不了，划船离开了…', 'bad');
+  else if (ev.e === 'wish') { sfx.claim(); save(); }
+  else if (ev.e === 'levelup') {
+    sfx.fanfare(); save();
+    const names = ev.unlocked.map(t => `<span>${bimg(t, 'thumb sm')}${def(t).name}</span>`).join('');
+    const hq = HQ_NEED_LV.indexOf(ev.level);
+    showModal(`<div class="ribbon">营地 ${ev.level} 级！</div>
+      <p class="story">大家越来越像一座城了。</p>
+      <div class="gains"><span>${ico('coins')}+${levelCoins(ev.level)}</span></div>
+      ${names ? `<p class="tip">可以盖新建筑了：</p><div class="gains unlock">${names}</div>` : ''}
+      ${hq > 1 ? `<p class="tip">指挥塔可以升到 <b>${hq} 级</b>了。</p>` : ''}`, '好');
+  }
   else if (ev.e === 'throw') sfx.splash();
   else if (ev.e === 'salvage') {
     sfx.pop();
@@ -512,7 +547,7 @@ function showStart(hasSave: boolean, onGo: (fresh: boolean) => void) {
   el.id = 'start';
   el.innerHTML = `<canvas></canvas>
     <div class="title"><h1>海上<span>浮城</span></h1><p>洪水之后，在海上重建家园</p></div>
-    <div class="go"><button class="btn go big" data-a="go">${hasSave ? `继续 · 指挥塔 ${hqLevel()} 级` : '开始求生'}</button>
+    <div class="go"><button class="btn go big" data-a="go">${hasSave ? `继续 · 营地 ${S.level} 级` : '开始求生'}</button>
     ${hasSave ? '<button class="link" data-a="new">重新开始</button>' : ''}</div>`;
   $('#app').appendChild(el);
   // 背景画一小座浮城
@@ -540,10 +575,18 @@ function showStart(hasSave: boolean, onGo: (fresh: boolean) => void) {
   });
 }
 
+/** 弹窗排队：升级和卸货同时发生时一个一个弹，不互相盖掉 */
+const modalQueue: { html: string; btn: string; after?: () => void }[] = [];
 function showModal(html: string, btn: string, after?: () => void) {
-  modal.innerHTML = `<div class="box">${html}<button class="btn go big" id="mok">${btn}</button></div>`;
+  modalQueue.push({ html, btn, after });
+  if (modal.hidden) nextModal();
+}
+function nextModal() {
+  const m = modalQueue.shift();
+  if (!m) { modal.hidden = true; return; }
+  modal.innerHTML = `<div class="box">${m.html}<button class="btn go big" id="mok">${m.btn}</button></div>`;
   modal.hidden = false;
-  $('#mok').onclick = () => { modal.hidden = true; after?.(); };
+  $('#mok').onclick = () => { modal.hidden = true; m.after?.(); nextModal(); };
 }
 
 // ---------- 启动 ----------
@@ -558,7 +601,7 @@ showStart(boot.hasSave, fresh => {
   if (!boot.hasSave || fresh) {
     showModal(`<div class="ribbon">欢迎来到浮城</div>
       <p>洪水淹没了陆地，你带着几个幸存者在海上搭起了一片木筏。</p>
-      <p>· 戴白帽子的是<b>队长</b>，就是你。<b>点海上漂来的东西</b>，他会抛钩子捞上来<br>· 幸存者会自己干活，把鱼、水、木头<b>搬回指挥塔</b><br>· 大家每分钟都要吃喝：用<b>厨房</b>做鱼餐，用<b>海水提取厂</b>造淡水<br>· 跟着下面的<b>任务</b>一步步把浮城建起来，再造码头出海</p>`,
+      <p>· 戴白帽子的是<b>队长</b>，就是你。<b>点海上漂来的东西</b>，他会抛钩子捞上来<br>· 居民头上冒出<b>心愿气泡</b>，点一下把东西给他，<b>涨经验</b><br>· 经验攒够<b>营地升级</b>，解锁新建筑；厨房这类工坊要<b>点一下下单</b>才开工<br>· 跟着下面的<b>任务</b>一步步把浮城建起来，再造码头出海</p>`,
     '开工！', () => { paused = false; if (!S.tutorial) hint('点一下海上漂着的东西，队长会把它钩上来', 'sticky'); });
   } else if (boot.away > 0) {
     const gains = Object.entries(boot.gained).map(([k, v]) => `<span>${ico(k as Res)}+${v}</span>`).join('');

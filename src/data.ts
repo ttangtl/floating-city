@@ -3,7 +3,7 @@
 export const GRID = 16;               // 海面是 GRID×GRID 的菱形格
 export const START_RAFT = { c0: 6, r0: 6, size: 4 }; // 开局的 4×4 木筏
 export const SAVE_KEY = 'floatcity-save-v1';
-export const SAVE_V = 2;              // 存档格式版本（v2：打捞、搬运、探索）
+export const SAVE_V = 3;              // 存档格式版本（v2：打捞、搬运、探索；v3：营地等级、心愿、排产）
 export const OFFLINE_CAP = 2 * 3600;   // 离线收益最多算 2 小时
 
 export type Res = 'fish' | 'water' | 'wood' | 'scrap' | 'cloth' | 'metal' | 'meal';
@@ -26,12 +26,12 @@ export interface BuildingDef {
   name: string;
   desc: string;
   kind: BKind;
-  unlockHq: number;     // 指挥塔几级解锁
+  unlockLv: number;     // 营地几级解锁
   cost: Cost;           // 建造（升到 1 级）的花费，之后每级 ×1.55
   time: number;         // 建造秒数，之后每级 ×1.45
   workers: number;      // 1 级需要几个人，之后每 2 级 +1
   produce?: { res: Res; perMin: number };            // 生产：凭空产出
-  convert?: { from: Cost; res: Res; perMin: number }; // 加工：消耗 from 产出 res
+  convert?: { from: Cost; res: Res; perMin: number }; // 工坊：玩家下单才做，每份消耗 from
   housing?: number;     // 每级住几个人
   storage?: number;     // 每级加多少仓储
   morale?: number;      // 每级加多少士气上限
@@ -40,63 +40,63 @@ export interface BuildingDef {
 
 export const BUILDINGS = {
   hq: {
-    name: '指挥塔', desc: '浮城的心脏。等级决定其他建筑能升多高、能解锁什么',
-    kind: 'hq', unlockHq: 99, cost: { coins: 250, wood: 70, scrap: 50 }, time: 40, workers: 0,
+    name: '指挥塔', desc: '浮城的心脏。等级决定其他建筑能升多高、能盖多少',
+    kind: 'hq', unlockLv: 99, cost: { coins: 250, wood: 70, scrap: 50 }, time: 40, workers: 0,
     housing: 4, storage: 60, max: () => 1,
   },
   tent: {
     name: '帐篷', desc: '给幸存者住的地方，人多了才有人干活',
-    kind: 'house', unlockHq: 1, cost: { wood: 25, scrap: 10 }, time: 12, workers: 0,
+    kind: 'house', unlockLv: 1, cost: { wood: 25, scrap: 10 }, time: 12, workers: 0,
     housing: 4, max: hq => 2 + hq * 2,
   },
   dock: {
     name: '捕鱼台', desc: '撒网捕鱼，产出鲜鱼',
-    kind: 'prod', unlockHq: 1, cost: { coins: 40, wood: 25 }, time: 15, workers: 2,
+    kind: 'prod', unlockLv: 1, cost: { coins: 40, wood: 25 }, time: 15, workers: 2,
     produce: { res: 'fish', perMin: 18 }, max: hq => 1 + hq,
   },
   desal: {
     name: '海水提取厂', desc: '把海水变成能喝的淡水',
-    kind: 'prod', unlockHq: 1, cost: { coins: 40, wood: 20, scrap: 15 }, time: 15, workers: 2,
+    kind: 'prod', unlockLv: 1, cost: { coins: 40, wood: 20, scrap: 15 }, time: 15, workers: 2,
     produce: { res: 'water', perMin: 10 }, max: hq => 1 + hq,
   },
   salvage: {
     name: '打捞站', desc: '从海里捞起漂来的废品',
-    kind: 'prod', unlockHq: 1, cost: { coins: 30, wood: 25 }, time: 15, workers: 2,
+    kind: 'prod', unlockLv: 1, cost: { coins: 30, wood: 25 }, time: 15, workers: 2,
     produce: { res: 'scrap', perMin: 14 }, max: hq => 1 + hq,
   },
   drift: {
     name: '漂木站', desc: '收集海上的漂流木',
-    kind: 'prod', unlockHq: 1, cost: { coins: 40, scrap: 20 }, time: 15, workers: 2,
+    kind: 'prod', unlockLv: 2, cost: { coins: 40, scrap: 20 }, time: 15, workers: 2,
     produce: { res: 'wood', perMin: 14 }, max: hq => 1 + hq,
   },
   kitchen: {
-    name: '厨房', desc: '把鲜鱼做成鱼餐，幸存者每天都要吃',
-    kind: 'conv', unlockHq: 1, cost: { coins: 60, wood: 30, scrap: 15 }, time: 20, workers: 2,
+    name: '厨房', desc: '把鲜鱼做成鱼餐。居民最爱点的就是这个',
+    kind: 'conv', unlockLv: 2, cost: { coins: 60, wood: 30, scrap: 15 }, time: 20, workers: 2,
     convert: { from: { fish: 2 }, res: 'meal', perMin: 9 }, max: hq => Math.ceil(hq / 2) + 1,
   },
   loom: {
     name: '织布坊', desc: '把废品里的旧布料拆洗重织',
-    kind: 'conv', unlockHq: 2, cost: { coins: 80, wood: 40, scrap: 20 }, time: 25, workers: 2,
+    kind: 'conv', unlockLv: 6, cost: { coins: 80, wood: 40, scrap: 20 }, time: 25, workers: 2,
     convert: { from: { scrap: 2 }, res: 'cloth', perMin: 4 }, max: hq => Math.ceil(hq / 2),
   },
   smelter: {
     name: '熔炼炉', desc: '把废品熔成可用的金属',
-    kind: 'conv', unlockHq: 2, cost: { coins: 100, wood: 50, scrap: 40 }, time: 30, workers: 2,
+    kind: 'conv', unlockLv: 7, cost: { coins: 100, wood: 50, scrap: 40 }, time: 30, workers: 2,
     convert: { from: { scrap: 3 }, res: 'metal', perMin: 3 }, max: hq => Math.ceil(hq / 2),
   },
   storage: {
     name: '仓库', desc: '所有资源的存储上限都会提高',
-    kind: 'store', unlockHq: 2, cost: { coins: 80, wood: 60, metal: 10 }, time: 25, workers: 0,
+    kind: 'store', unlockLv: 4, cost: { coins: 80, wood: 60, metal: 10 }, time: 25, workers: 0,
     storage: 120, max: hq => hq,
   },
   clinic: {
-    name: '医疗站', desc: '照顾伤病员，提高士气上限',
-    kind: 'care', unlockHq: 3, cost: { coins: 150, cloth: 40, metal: 20 }, time: 35, workers: 1,
+    name: '医疗站', desc: '照顾伤病员，士气能涨得更高',
+    kind: 'care', unlockLv: 9, cost: { coins: 150, cloth: 40, metal: 20 }, time: 35, workers: 1,
     morale: 8, max: () => 2,
   },
   harbor: {
     name: '探索码头', desc: '停着一条小船，可以派人出海，去搜被淹没的旧世界。要建在木筏边上',
-    kind: 'explore', unlockHq: 2, cost: { coins: 120, wood: 80, scrap: 40 }, time: 30, workers: 0,
+    kind: 'explore', unlockLv: 5, cost: { coins: 120, wood: 80, scrap: 40 }, time: 30, workers: 0,
     max: () => 1,
   },
 } satisfies Record<string, BuildingDef>;
@@ -123,9 +123,37 @@ export const levelTime = (t: BType, level: number) => Math.round(def(t).time * M
 export const workersAt = (t: BType, level: number) => def(t).workers ? def(t).workers + Math.floor((level - 1) / 2) : 0;
 export const rateMult = (level: number) => 1 + 0.35 * (level - 1);
 
-/** 幸存者每分钟消耗 */
-export const EAT_PER_MIN = 0.4;   // 鱼餐
-export const DRINK_PER_MIN = 0.4; // 淡水
+// ---------- 营地等级 ----------
+export const LEVEL_MAX = 30;
+/** 从 lv 级升到下一级要多少经验 */
+export const xpNeed = (lv: number) => Math.round(30 * Math.pow(lv, 1.4));
+/** 指挥塔升到第 N 级，营地至少要几级（下标 = 指挥塔目标等级） */
+export const HQ_NEED_LV = [0, 1, 4, 8, 12, 16, 20, 24, 28];
+export const XP = {
+  salvage: 1, rescue: 10,
+  build: (level: number) => 10 * level,
+  quest: (i: number) => 10 + 2 * i,
+  order: (reward: number) => Math.round(reward * 0.25),
+  trip: (site: number, first: boolean) => (15 + 10 * site) * (first ? 2 : 1),
+};
+export const levelCoins = (lv: number) => 20 * lv; // 升级送的金币
+
+// ---------- 工坊排产 ----------
+export const queueCap = (level: number) => 4 + 2 * Math.max(1, level); // 一次最多排几份
+export const AUTO_LV = 2;                                             // 工坊几级起可以开「循环生产」
+
+// ---------- 居民心愿 ----------
+export const WISHES: { res: Res; n: [number, number]; weight: number; needs?: BType }[] = [
+  { res: 'fish', n: [2, 4], weight: 2 },
+  { res: 'water', n: [2, 4], weight: 2 },
+  { res: 'meal', n: [1, 3], weight: 4, needs: 'kitchen' },
+  { res: 'cloth', n: [1, 2], weight: 1, needs: 'loom' },
+];
+export const WISH_EVERY: [number, number] = [9, 16]; // 每隔几秒冒出一个新心愿
+export const WISH_LIFE = 120;                         // 没人理，过这么久就自己消失（不罚）
+export const wishCap = (lv: number) => Math.min(5, 2 + Math.floor(lv / 4));
+export const WISH_MORALE = 5;                         // 满足一个心愿涨多少士气
+export const MORALE_REST = 55;                        // 没人管时士气慢慢回到这个数
 export const ARRIVE_EVERY = 32;   // 有空床位且士气够时，每隔几秒来一个新幸存者
 export const START = {
   coins: 250,
@@ -240,30 +268,35 @@ export type QuestCheck =
   | { k: 'salvage'; n: number }
   | { k: 'rescue'; n: number }
   | { k: 'trips'; n: number }
-  | { k: 'site'; i: number };
+  | { k: 'site'; i: number }
+  | { k: 'wishes'; n: number }
+  | { k: 'lv'; n: number };
 
 export interface Quest { text: string; check: QuestCheck; reward: Cost }
 
 export const QUESTS: Quest[] = [
   { text: '点海上的漂流物，让队长捞 4 件', check: { k: 'salvage', n: 4 }, reward: { coins: 40, wood: 15 } },
   { text: '建造一座打捞站', check: { k: 'have', t: 'salvage', n: 1 }, reward: { coins: 60, wood: 20 } },
+  { text: '点居民头上的气泡，满足 2 个心愿', check: { k: 'wishes', n: 2 }, reward: { coins: 50, fish: 10 } },
+  { text: '营地升到 2 级', check: { k: 'lv', n: 2 }, reward: { coins: 60, scrap: 15 } },
   { text: '建造一间厨房', check: { k: 'have', t: 'kitchen', n: 1 }, reward: { coins: 60, fish: 20 } },
-  { text: '做出 10 份鱼餐', check: { k: 'made', res: 'meal', n: 10 }, reward: { coins: 80, water: 20 } },
+  { text: '点厨房下单，做出 6 份鱼餐', check: { k: 'made', res: 'meal', n: 6 }, reward: { coins: 80, water: 20 } },
   { text: '建造一座漂木站', check: { k: 'have', t: 'drift', n: 1 }, reward: { coins: 60, scrap: 20 } },
   { text: '再搭一顶帐篷', check: { k: 'have', t: 'tent', n: 2 }, reward: { coins: 80, wood: 30 } },
-  { text: '救起 1 名落水的幸存者', check: { k: 'rescue', n: 1 }, reward: { coins: 80, meal: 15 } },
-  { text: '完成 2 个补给订单', check: { k: 'orders', n: 2 }, reward: { coins: 100, cloth: 10 } },
+  { text: '救起 1 名落水的幸存者', check: { k: 'rescue', n: 1 }, reward: { coins: 80, meal: 10 } },
+  { text: '完成 2 个货轮订单', check: { k: 'orders', n: 2 }, reward: { coins: 100, cloth: 10 } },
   { text: '扩建 3 块木筏', check: { k: 'rafts', n: 3 }, reward: { coins: 100, wood: 30 } },
+  { text: '营地升到 4 级', check: { k: 'lv', n: 4 }, reward: { coins: 120, wood: 40 } },
   { text: '指挥塔升到 2 级', check: { k: 'level', t: 'hq', n: 2 }, reward: { coins: 150, metal: 15 } },
   { text: '建造探索码头', check: { k: 'have', t: 'harbor', n: 1 }, reward: { coins: 100, meal: 15, water: 15 } },
   { text: '派船出海，完成 1 次探索', check: { k: 'trips', n: 1 }, reward: { coins: 120, wood: 40 } },
-  { text: '建造一座熔炼炉', check: { k: 'have', t: 'smelter', n: 1 }, reward: { coins: 120, scrap: 40 } },
   { text: '建造一间织布坊', check: { k: 'have', t: 'loom', n: 1 }, reward: { coins: 120, scrap: 40 } },
+  { text: '建造一座熔炼炉', check: { k: 'have', t: 'smelter', n: 1 }, reward: { coins: 120, scrap: 40 } },
   { text: '幸存者达到 15 人', check: { k: 'pop', n: 15 }, reward: { coins: 150, meal: 30 } },
   { text: '把「搁浅的渔船」搜完', check: { k: 'site', i: 0 }, reward: { coins: 150, wood: 50 } },
-  { text: '捕鱼台升到 3 级', check: { k: 'level', t: 'dock', n: 3 }, reward: { coins: 150, wood: 40 } },
+  { text: '满足 20 个居民的心愿', check: { k: 'wishes', n: 20 }, reward: { coins: 200, fish: 40 } },
   { text: '建造一座仓库', check: { k: 'have', t: 'storage', n: 1 }, reward: { coins: 150, metal: 20 } },
-  { text: '完成 10 个补给订单', check: { k: 'orders', n: 10 }, reward: { coins: 250, cloth: 30 } },
+  { text: '完成 10 个货轮订单', check: { k: 'orders', n: 10 }, reward: { coins: 250, cloth: 30 } },
   { text: '指挥塔升到 3 级', check: { k: 'level', t: 'hq', n: 3 }, reward: { coins: 300, metal: 30 } },
   { text: '建造一座医疗站', check: { k: 'have', t: 'clinic', n: 1 }, reward: { coins: 250, cloth: 30 } },
   { text: '累计打捞 60 件漂流物', check: { k: 'salvage', n: 60 }, reward: { coins: 300, scrap: 60 } },
@@ -273,7 +306,8 @@ export const QUESTS: Quest[] = [
   { text: '扩建 12 块木筏', check: { k: 'rafts', n: 12 }, reward: { coins: 400, wood: 80 } },
   { text: '指挥塔升到 4 级', check: { k: 'level', t: 'hq', n: 4 }, reward: { coins: 500, metal: 50 } },
   { text: '完成 12 次探索', check: { k: 'trips', n: 12 }, reward: { coins: 500, cloth: 50 } },
-  { text: '完成 30 个补给订单', check: { k: 'orders', n: 30 }, reward: { coins: 600, cloth: 50 } },
+  { text: '满足 100 个居民的心愿', check: { k: 'wishes', n: 100 }, reward: { coins: 600, meal: 80 } },
+  { text: '完成 30 个货轮订单', check: { k: 'orders', n: 30 }, reward: { coins: 600, cloth: 50 } },
   { text: '幸存者达到 50 人', check: { k: 'pop', n: 50 }, reward: { coins: 800, meal: 100 } },
   { text: '指挥塔升到 5 级', check: { k: 'level', t: 'hq', n: 5 }, reward: { coins: 1000, metal: 80 } },
 ];

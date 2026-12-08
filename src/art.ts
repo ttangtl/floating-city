@@ -361,7 +361,7 @@ export function drawSurvivor(g: G, x: number, y: number, TW: number, look: numbe
 }
 
 // ---------- 图标 ----------
-export type IconKind = Res | 'coins' | 'pop' | 'morale' | 'explore';
+export type IconKind = Res | 'coins' | 'pop' | 'morale' | 'explore' | 'xp';
 
 export function drawIcon(g: G, k: IconKind, x: number, y: number, S: number) {
   const lw = Math.max(1.2, S * 0.07);
@@ -421,6 +421,16 @@ export function drawIcon(g: G, k: IconKind, x: number, y: number, S: number) {
       g.beginPath(); g.arc(x, y, S * 0.4, 0, TAU); g.fillStyle = C.yellow; g.fill(); g.lineWidth = lw; g.strokeStyle = INK; g.stroke();
       g.fillStyle = INK; g.beginPath(); g.arc(x - S * 0.13, y - S * 0.08, S * 0.05, 0, TAU); g.arc(x + S * 0.13, y - S * 0.08, S * 0.05, 0, TAU); g.fill();
       g.beginPath(); g.arc(x, y + S * 0.02, S * 0.2, 0.2, Math.PI - 0.2); g.stroke();
+      break;
+    }
+    case 'xp': { // 经验：一颗星
+      g.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + i * Math.PI / 5, r = S * (i % 2 ? 0.2 : 0.44);
+        g[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * r, y + Math.sin(a) * r);
+      }
+      g.closePath(); g.fillStyle = '#7ad3ff'; g.fill(); g.lineWidth = lw; g.strokeStyle = INK; g.stroke();
+      g.fillStyle = 'rgba(255,255,255,.75)'; g.beginPath(); g.arc(x - S * 0.07, y - S * 0.08, S * 0.07, 0, TAU); g.fill();
       break;
     }
     case 'explore': { // 罗盘
@@ -764,4 +774,28 @@ export function boatURL(px = 96) {
     cache.set(id, cv.toDataURL());
   }
   return cache.get(id)!;
+}
+
+/** 居民的心愿气泡：想要什么、要几份。ok：仓库里够，点一下就能给 */
+export function drawWish(g: G, x: number, y: number, TW: number, res: Res, n: number, ok: boolean, t: number, fading: boolean) {
+  const w = TW * 0.5, h = TW * 0.3, by = y - h + Math.sin(t * 2.4 + x * 0.05) * 2;
+  if (fading) g.globalAlpha = 0.55 + Math.sin(t * 8) * 0.25; // 快等不及了
+  g.beginPath(); g.roundRect(x - w / 2, by, w, h, h * 0.45);
+  g.moveTo(x - 6, by + h); g.lineTo(x, by + h + 8); g.lineTo(x + 6, by + h);
+  g.fillStyle = ok ? '#dcffe4' : '#fff'; g.fill(); g.lineWidth = 2; g.strokeStyle = ok ? '#2e9358' : INK; g.stroke();
+  drawIcon(g, res, x - w * 0.2, by + h / 2, h * 0.86);
+  g.font = `900 ${Math.round(h * 0.52)}px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif`;
+  g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = ok ? '#2a8c58' : INK;
+  g.fillText(`×${n}`, x + w * 0.02, by + h / 2 + 1);
+  g.globalAlpha = 1;
+}
+
+/** 工坊闲着：冒个带「+」的气泡，点一下就开工 */
+export function drawIdle(g: G, x: number, y: number, TW: number, res: Res, t: number) {
+  const r = TW * 0.19, yy = y + Math.sin(t * 2.6) * r * 0.14;
+  g.beginPath(); g.arc(x, yy, r, 0, TAU); g.fillStyle = '#eaf2ff'; g.fill(); g.lineWidth = 2; g.strokeStyle = INK; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]);
+  g.globalAlpha = 0.55; drawIcon(g, res, x, yy, r * 1.4); g.globalAlpha = 1;
+  g.beginPath(); g.arc(x + r * 0.72, yy - r * 0.72, r * 0.46, 0, TAU); g.fillStyle = '#4cc27a'; g.fill(); g.lineWidth = 1.6; g.strokeStyle = INK; g.stroke();
+  g.strokeStyle = '#fff'; g.lineWidth = 2.2; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(x + r * 0.5, yy - r * 0.72); g.lineTo(x + r * 0.94, yy - r * 0.72); g.moveTo(x + r * 0.72, yy - r * 0.94); g.lineTo(x + r * 0.72, yy - r * 0.5); g.stroke();
 }

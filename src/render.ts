@@ -1,10 +1,11 @@
-import { GRID, DAY_LEN, def, type BType, type Res } from './data';
+import { GRID, DAY_LEN, def, type BType } from './data';
 import {
-  S, rt, isRaft, canPlace, canRaft, pinReady, bufCap, storageCap, orderReady, buildingAt, inReach, hookPos, seaSide, working,
+  S, rt, isRaft, canPlace, canRaft, pinReady, bufCap, storageCap, buildingAt, inReach, hookPos, seaSide, working, idleWorkshop,
 } from './game';
+import { WISH_LIFE } from './data';
 import {
-  INK, drawSea, drawRaft, drawBuilding, drawSurvivor, drawPin, drawTimer, drawNeed, drawOrderBubble, drawIcon,
-  drawPickup, drawLeader, drawBoat, drawCargo, type LeaderPose,
+  INK, drawSea, drawRaft, drawBuilding, drawSurvivor, drawPin, drawTimer, drawIcon,
+  drawPickup, drawLeader, drawBoat, drawCargo, drawWish, drawIdle, type LeaderPose,
 } from './art';
 
 export const view = {
@@ -18,8 +19,8 @@ export const TW = () => 92 * view.zoom;
 
 /** 地图上可点的东西（每帧刷新） */
 export const hits = {
-  pins: [] as { uid: number; x: number; y: number; r: number; kind: 'collect' | 'loot' }[],
-  orders: [] as { x: number; y: number; w: number; h: number }[],
+  pins: [] as { uid: number; x: number; y: number; r: number; kind: 'collect' | 'loot' | 'idle' }[],
+  wishes: [] as { id: number; x: number; y: number; r: number }[],
   picks: [] as { id: number; x: number; y: number; r: number }[],
 };
 
@@ -132,14 +133,12 @@ export function draw(now: number) {
     const [x, y] = toScreen(b.c, b.r);
     items.push({ d: b.c + b.r, fn: () => drawBuilding(g, b.type, x, y, T, b.level, t + b.uid, b.level === 0) });
   }
-  const needs: { x: number; y: number; res: Res }[] = [];
-  rt.walkers.forEach((w, i) => {
+  rt.walkers.forEach(w => {
     const [x, y] = toScreen(w.x, w.y);
     items.push({ d: w.x + w.y + 0.1, fn: () => {
       drawSurvivor(g, x, y, T, w.look, t, w.path.length > 0);
       if (w.carry) drawCargo(g, w.carry.res, x, y - T * 0.25, T);
     } });
-    if ((rt.hungry || rt.thirsty) && i % 3 === 0 && !w.carry) needs.push({ x, y: y - T * 0.2, res: rt.hungry && (i % 2 === 0 || !rt.thirsty) ? 'meal' : 'water' });
   });
 
   // 漂流物
@@ -235,6 +234,12 @@ export function draw(now: number) {
       const res = (d.produce?.res ?? d.convert?.res)!;
       drawPin(g, x, top, T, res, t + b.uid, b.buffer >= bufCap(b) || S.res[res] >= cap);
       hits.pins.push({ uid: b.uid, x, y: top, r: T * 0.32, kind: 'collect' });
+    } else if (b.queue && !b.build) { // 工坊正在做：进度 + 还剩几份
+      drawTimer(g, x, top + T * 0.12, T * 0.8, Math.min(1, b.prog), `×${b.queue}`);
+    } else if (idleWorkshop(b)) {      // 工坊闲着：点「+」直接开工
+      const res = def(b.type).convert!.res;
+      drawIdle(g, x, top + T * 0.1, T, res, t + b.uid);
+      hits.pins.push({ uid: b.uid, x, y: top + T * 0.1, r: T * 0.3, kind: 'idle' });
     }
     if (b.type === 'harbor' && working(b)) {
       if (S.expedLoot) { // 船回来了：等着卸货
@@ -246,20 +251,16 @@ export function draw(now: number) {
       }
     }
   }
-  for (const n of needs) drawNeed(g, n.x, n.y, T, n.res, t);
-
-  // 指挥塔旁边的订单气泡
-  hits.orders = [];
-  const hq = S.buildings.find(b => b.type === 'hq')!;
-  const [hx, hy] = toScreen(hq.c, hq.r);
-  S.orders.forEach((o, i) => {
-    if (o.cd > 0) return;
-    const ox = hx + (i - 1) * T * 0.82, oy = hy - T * (1.5 + (i === 1 ? 0.32 : 0));
-    const items2 = o.items.map(it => ({ res: it.res, have: S.res[it.res], n: it.n }));
-    drawOrderBubble(g, ox, oy, T, items2, orderReady(o), t);
-    const w = items2.length * T * 0.36 + 16, h = T * 0.45;
-    hits.orders.push({ x: ox - w / 2, y: oy - h, w, h });
-  });
+  // 居民心愿
+  hits.wishes = [];
+  for (const w of rt.wishes) {
+    const who = rt.walkers.find(k => k.id === w.walker);
+    if (!who) continue;
+    const [x, y0] = toScreen(who.x, who.y);
+    const y = y0 - T * 0.24;
+    drawWish(g, x, y, T, w.res, w.n, S.res[w.res] >= w.n, t, w.age > WISH_LIFE - 15);
+    hits.wishes.push({ id: w.id, x, y: y - T * 0.15, r: Math.max(24, T * 0.32) });
+  }
 
   // 飘字
   for (const f of rt.floaters) {

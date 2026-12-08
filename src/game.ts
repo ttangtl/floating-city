@@ -1,6 +1,7 @@
 import {
   GRID, START_RAFT, SAVE_KEY, SAVE_V, OFFLINE_CAP, RES, RES_IDS, BUILDINGS, BUILDABLE, HQ_MAX, QUESTS, START,
-  EAT_PER_MIN, DRINK_PER_MIN, ARRIVE_EVERY,
+  ARRIVE_EVERY, LEVEL_MAX, HQ_NEED_LV, XP, xpNeed, levelCoins, queueCap, AUTO_LV,
+  WISHES, WISH_EVERY, WISH_LIFE, WISH_MORALE, MORALE_REST, wishCap,
   PICKUPS, HOOK_REACH, PICK_EVERY, PICK_MAX, CASTAWAY_CHANCE, PICK_HQ_BONUS,
   SITES, HARBOR_SPEED, HARBOR_LOOT, REPEAT_LOOT,
   def, levelCost, levelTime, workersAt, rateMult, raftCost,
@@ -12,6 +13,8 @@ export interface Building {
   level: number;          // 0 = 还在第一次建造
   buffer: number;         // 已产出、等着搬走的数量
   prog: number;           // 加工进度（0~1）
+  queue?: number;         // 工坊：已下单、还没做完的份数（原料下单时就扣了）
+  auto?: boolean;         // 工坊：循环生产
   build?: { to: number; left: number; total: number };
 }
 
@@ -21,6 +24,8 @@ export interface ExpedLoot { site: number; loot: Cost; pop: number; first: boole
 
 export interface State {
   v: number;
+  level: number;          // 营地等级
+  xp: number;             // 当前等级攒了多少经验
   coins: number;
   res: Record<Res, number>;
   rafts: string[];        // 已拥有的木筏格 "c,r"
@@ -30,7 +35,7 @@ export interface State {
   clock: number;
   orders: Order[];
   quest: number;
-  stats: { made: Partial<Record<Res, number>>; orders: number; rafts: number; salvaged: number; rescued: number; trips: number };
+  stats: { made: Partial<Record<Res, number>>; orders: number; rafts: number; salvaged: number; rescued: number; trips: number; wishes: number };
   exped: { site: number; left: number; total: number; crew: number } | null; // 正在外面的探索船
   expedLoot: ExpedLoot | null;  // 船回来了，货还没卸
   sites: number[];        // 每个地点去过几趟
@@ -71,13 +76,17 @@ export interface Leader {
   helping: number | null; // 正在帮忙的工地 uid
 }
 
-export interface Floater { c: number; r: number; res: Res | 'coins' | 'pop'; n: number; t: number; small?: boolean }
+export interface Floater { c: number; r: number; res: Res | 'coins' | 'pop' | 'xp'; n: number; t: number; small?: boolean }
+
+/** 居民头上冒出的心愿 */
+export interface Wish { id: number; walker: number; res: Res; n: number; age: number }
 
 export type GameEvent =
   | { e: 'collect'; res: Res; n: number } | { e: 'built'; b: Building } | { e: 'arrive' } | { e: 'leave' }
   | { e: 'order' } | { e: 'full'; res: Res }
   | { e: 'throw' } | { e: 'salvage'; kind: PickKind } | { e: 'rescue' } | { e: 'missed' }
-  | { e: 'expedBack'; site: number };
+  | { e: 'expedBack'; site: number }
+  | { e: 'levelup'; level: number; unlocked: BType[] } | { e: 'wish' };
 
 const key = (c: number, r: number) => `${c},${r}`;
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
@@ -89,9 +98,9 @@ export const rt = {
   pickups: [] as Pickup[],
   leader: newLeader(),
   pickT: 1.5,
-  hungry: false, thirsty: false,
-  lastHunger: -99, lastThirst: -99,
-  eatAcc: 0, drinkAcc: 0, arriveT: 0, leaveT: 0,
+  wishes: [] as Wish[],
+  wishT: 6,
+  arriveT: 0,
   onEvent: null as ((e: GameEvent) => void) | null,
 };
 
@@ -104,9 +113,9 @@ function newState(): State {
   const { c0, r0, size } = START_RAFT;
   for (let r = r0; r < r0 + size; r++) for (let c = c0; c < c0 + size; c++) rafts.push(key(c, r));
   const s: State = {
-    v: SAVE_V,
+    v: SAVE_V, level: 1, xp: 0,
     coins: START.coins, res: { ...START.res }, rafts, buildings: [], pop: START.survivors, morale: 60, clock: 0,
-    orders: [], quest: 0, stats: { made: {}, orders: 0, rafts: 0, salvaged: 0, rescued: 0, trips: 0 },
+    orders: [], quest: 0, stats: { made: {}, orders: 0, rafts: 0, salvaged: 0, rescued: 0, trips: 0, wishes: 0 },
     exped: null, expedLoot: null, sites: [],
     nextUid: 1, lastSeen: Date.now(), tutorial: 0,
   };
@@ -119,9 +128,9 @@ function newState(): State {
 }
 
 function resetRuntime() {
-  rt.walkers = []; rt.floaters = []; rt.pickups = [];
+  rt.walkers = []; rt.floaters = []; rt.pickups = []; rt.wishes = [];
   rt.leader = newLeader();
-  rt.pickT = 1.5;
+  rt.pickT = 1.5; rt.wishT = 6;
 }
 
 // ---------- 存档 ----------
@@ -138,7 +147,13 @@ export function load(): { hasSave: boolean; away: number; gained: Partial<Record
     const old = JSON.parse(raw) as Partial<State>;
     const fresh = newState();
     S = { ...fresh, ...old, stats: { ...fresh.stats, ...old.stats } };
-    if (old.v !== SAVE_V) { S.quest = 0; S.v = SAVE_V; } // 旧存档：任务线从头走一遍，建好的东西直接领奖
+    if (old.v !== SAVE_V) { // 旧存档：任务线从头走一遍，建好的东西直接领奖；营地等级按已有的建筑补上
+      S.quest = 0; S.v = SAVE_V;
+      const hq = S.buildings.find(b => b.type === 'hq')!;
+      S.level = Math.max(old.level ?? 1, HQ_NEED_LV[hq.level] ?? 1, ...S.buildings.filter(b => b.type !== 'hq').map(b => def(b.type).unlockLv));
+      S.xp = old.xp ?? 0;
+      for (const b of S.buildings) if (def(b.type).convert && b.level >= AUTO_LV) b.auto ??= true; // 老工坊照旧自己转
+    }
     resetRuntime();
     fillOrders();
     away = Math.min(OFFLINE_CAP, Math.max(0, (Date.now() - S.lastSeen) / 1000));
@@ -163,6 +178,20 @@ export function resetGame() {
 
 // ---------- 查询 ----------
 export const hqLevel = () => S.buildings.find(b => b.type === 'hq')!.level;
+
+// ---------- 营地等级 ----------
+/** 加经验；升级时送金币并通知界面（quiet：离线补算时不弹窗） */
+export function addXp(n: number, quiet = false) {
+  if (n <= 0 || S.level >= LEVEL_MAX) return;
+  S.xp += n;
+  while (S.level < LEVEL_MAX && S.xp >= xpNeed(S.level)) {
+    S.xp -= xpNeed(S.level);
+    S.level++;
+    S.coins += levelCoins(S.level);
+    if (!quiet) rt.onEvent?.({ e: 'levelup', level: S.level, unlocked: BUILDABLE.filter(t => def(t).unlockLv === S.level) });
+  }
+  if (S.level >= LEVEL_MAX) S.xp = 0;
+}
 export const builders = () => (hqLevel() >= 3 ? 2 : 1);
 export const busyBuilders = () => S.buildings.filter(b => b.build).length;
 export const countOf = (t: BType) => S.buildings.filter(b => b.type === t).length;
@@ -252,7 +281,7 @@ export type BuildCheck = { ok: true } | { ok: false; why: string };
 
 export function canBuildType(t: BType): BuildCheck {
   const d = def(t);
-  if (hqLevel() < d.unlockHq) return { ok: false, why: `指挥塔 ${d.unlockHq} 级解锁` };
+  if (S.level < d.unlockLv) return { ok: false, why: `营地 ${d.unlockLv} 级解锁` };
   if (countOf(t) >= d.max(hqLevel())) return { ok: false, why: t === 'harbor' ? '码头只能有一座' : '数量已满，先升级指挥塔' };
   if (busyBuilders() >= builders()) return { ok: false, why: '工匠都在忙，等手上的活干完' };
   if (!canAfford(levelCost(t, 1))) return { ok: false, why: '材料不够' };
@@ -284,6 +313,7 @@ export function upgradeCheck(b: Building): BuildCheck & { cost?: Cost; time?: nu
   if (b.level >= maxLv) return { ok: false, why: b.type === 'hq' ? '已满级' : '先升级指挥塔' };
   const cost = levelCost(b.type, b.type === 'hq' ? to - 1 : to);
   const time = levelTime(b.type, b.type === 'hq' ? to - 1 : to);
+  if (b.type === 'hq' && S.level < (HQ_NEED_LV[to] ?? 99)) return { ok: false, why: `营地要先升到 ${HQ_NEED_LV[to]} 级`, cost, time };
   if (busyBuilders() >= builders()) return { ok: false, why: '工匠都在忙', cost, time };
   if (!canAfford(cost)) return { ok: false, why: '材料不够', cost, time };
   return { ok: true, cost, time };
@@ -364,6 +394,7 @@ export function fulfill(i: number): boolean {
   for (const it of o.items) S.res[it.res] -= it.n;
   S.coins += o.reward;
   S.stats.orders++;
+  addXp(XP.order(o.reward));
   S.orders[i] = { ...genOrder(), cd: 10 };
   rt.onEvent?.({ e: 'order' });
   return true;
@@ -389,14 +420,80 @@ export function questProgress(): { have: number; need: number } | null {
     case 'rescue': return { have: S.stats.rescued, need: ch.n };
     case 'trips': return { have: S.stats.trips, need: ch.n };
     case 'site': return { have: S.sites[ch.i] ?? 0, need: SITES[ch.i].trips };
+    case 'wishes': return { have: S.stats.wishes, need: ch.n };
+    case 'lv': return { have: S.level, need: ch.n };
   }
 }
 export function claimQuest(): boolean {
   const p = questProgress();
   if (!p || p.have < p.need) return false;
   grant(QUESTS[S.quest].reward, true);
+  addXp(XP.quest(S.quest));
   S.quest++;
   return true;
+}
+
+// ---------- 工坊排产 ----------
+export const isWorkshop = (b: Building) => !!def(b.type).convert;
+export const queueRoom = (b: Building) => Math.max(0, queueCap(b.level) - (b.queue ?? 0));
+/** 现在最多还能下几份（看排队空位和原料） */
+export function maxBatch(b: Building) {
+  const from = def(b.type).convert?.from;
+  if (!from || !working(b)) return 0;
+  let n = queueRoom(b);
+  for (const [k, v] of Object.entries(from)) n = Math.min(n, Math.floor((k === 'coins' ? S.coins : S.res[k as Res]) / (v ?? 1)));
+  return Math.max(0, n);
+}
+/** 下单做 n 份，原料当场扣；返回实际下了几份 */
+export function enqueue(b: Building, n: number): number {
+  const from = def(b.type).convert?.from;
+  n = Math.min(n, maxBatch(b));
+  if (!from || n <= 0) return 0;
+  for (let i = 0; i < n; i++) pay(from);
+  b.queue = (b.queue ?? 0) + n;
+  return n;
+}
+export const canAuto = (b: Building) => isWorkshop(b) && b.level >= AUTO_LV;
+export function toggleAuto(b: Building) { if (canAuto(b)) b.auto = !b.auto; }
+/** 工坊闲着、原料也够：地图上冒个「+」提醒下单 */
+export const idleWorkshop = (b: Building) => isWorkshop(b) && working(b) && !b.build && !b.queue && !(b.auto && canAuto(b)) && b.buffer < 1 && maxBatch(b) > 0;
+
+// ---------- 居民心愿 ----------
+let wishId = 1;
+export const wishXp = (w: Wish) => Math.round((8 + RES[w.res].value * w.n * 1.5) * (1 + 0.08 * (S.level - 1)));
+export const wishCoins = (w: Wish) => RES[w.res].value * w.n * 2;
+function updateWishes(dt: number) {
+  for (const w of rt.wishes) w.age += dt;
+  rt.wishes = rt.wishes.filter(w => w.age < WISH_LIFE && rt.walkers.some(k => k.id === w.walker));
+  rt.wishT -= dt;
+  if (rt.wishT > 0) return;
+  rt.wishT = rnd(WISH_EVERY[0], WISH_EVERY[1]);
+  if (rt.wishes.length >= wishCap(S.level)) return;
+  const free = rt.walkers.filter(w => !rt.wishes.some(q => q.walker === w.id));
+  const pool = WISHES.filter(d => !d.needs || S.buildings.some(b => b.type === d.needs && working(b)));
+  if (!free.length || !pool.length) return;
+  let roll = Math.random() * pool.reduce((a, d) => a + d.weight, 0);
+  const d = pool.find(x => (roll -= x.weight) <= 0) ?? pool[0];
+  const who = free[Math.floor(Math.random() * free.length)];
+  const n = Math.round(rnd(d.n[0], d.n[1])) + Math.floor(S.level / 6);
+  rt.wishes.push({ id: wishId++, walker: who.id, res: d.res, n, age: 0 });
+}
+/** 满足一个心愿：扣东西，涨经验、士气，给点金币 */
+export function grantWish(id: number): HookCheck {
+  const w = rt.wishes.find(q => q.id === id);
+  if (!w) return { ok: false, why: '' };
+  if (S.res[w.res] < w.n) return { ok: false, why: `${RES[w.res].name}不够，还差 ${Math.ceil(w.n - S.res[w.res])}` };
+  const who = rt.walkers.find(k => k.id === w.walker);
+  S.res[w.res] -= w.n;
+  S.coins += wishCoins(w);
+  S.morale = Math.min(moraleMax(), S.morale + WISH_MORALE);
+  S.stats.wishes++;
+  const xp = wishXp(w);
+  rt.wishes = rt.wishes.filter(q => q !== w);
+  if (who) rt.floaters.push({ c: who.x, r: who.y, res: 'xp', n: xp, t: 0 });
+  rt.onEvent?.({ e: 'wish' });
+  addXp(xp);
+  return { ok: true };
 }
 
 // ---------- 出海探索 ----------
@@ -458,6 +555,7 @@ export function claimExped(): (ExpedLoot & { joined: number; passed: number }) |
   S.pop += joined;
   S.stats.rescued += joined;
   S.expedLoot = null;
+  addXp(XP.trip(L.site, L.first));
   return { ...L, joined, passed };
 }
 
@@ -550,6 +648,7 @@ function takePickup(p: Pickup) {
   if (p.kind === 'castaway') {
     S.pop++;
     S.stats.rescued++;
+    addXp(XP.rescue);
     rt.floaters.push({ c: L.x, r: L.y, res: 'pop', n: 1, t: 0 });
     rt.onEvent?.({ e: 'rescue' });
     return;
@@ -558,6 +657,7 @@ function takePickup(p: Pickup) {
   const n = Math.round(rnd(d.n![0], d.n![1]) * (1 + PICK_HQ_BONUS * (hqLevel() - 1)));
   grant({ [d.res!]: n });
   S.stats.salvaged++;
+  addXp(XP.salvage);
   rt.floaters.push({ c: L.x, r: L.y, res: d.res!, n, t: 0 });
   rt.onEvent?.({ e: 'salvage', kind: p.kind });
 }
@@ -660,6 +760,7 @@ export function tick(dt: number, offline = false) {
     if (b.build.left <= 0) {
       b.level = b.build.to;
       b.build = undefined;
+      addXp(XP.build(b.level), offline);
       if (!offline) rt.onEvent?.({ e: 'built', b });
     }
   }
@@ -674,12 +775,12 @@ export function tick(dt: number, offline = false) {
     const amount = ratePerMin(b, staff) * dt / 60;
     if (d.produce) b.buffer = Math.min(bc, b.buffer + amount);
     else if (d.convert) {
-      b.prog += amount;
-      while (b.prog >= 1 && b.buffer < bc) {
-        if (!canAfford(d.convert.from)) { b.prog = Math.min(b.prog, 1); break; }
-        pay(d.convert.from);
-        b.buffer += 1;
-        b.prog -= 1;
+      // 工坊只做下了单的份数；开了循环生产就自己一份一份接着下
+      if (!b.queue && b.auto && b.level >= AUTO_LV && canAfford(d.convert.from)) { pay(d.convert.from); b.queue = 1; }
+      if (b.queue) {
+        b.prog += amount;
+        while (b.prog >= 1 && b.queue > 0 && b.buffer < bc) { b.buffer += 1; b.queue--; b.prog -= 1; }
+        if (!b.queue) b.prog = 0;
       }
     }
     // 离线时当作幸存者自己搬完了
@@ -692,28 +793,14 @@ export function tick(dt: number, offline = false) {
     if (S.exped.left <= 0) finishExped(offline);
   }
 
-  // 吃喝（出海的人自己带了干粮）
-  const mouths = atHome();
-  rt.eatAcc += mouths * EAT_PER_MIN * dt / 60;
-  rt.drinkAcc += mouths * DRINK_PER_MIN * dt / 60;
-  while (rt.eatAcc >= 1) { rt.eatAcc--; if (S.res.meal >= 1) S.res.meal--; else rt.lastHunger = S.clock; }
-  while (rt.drinkAcc >= 1) { rt.drinkAcc--; if (S.res.water >= 1) S.res.water--; else rt.lastThirst = S.clock; }
-  rt.hungry = S.clock - rt.lastHunger < 12;
-  rt.thirsty = S.clock - rt.lastThirst < 12;
-
-  // 士气：吃饱喝足慢慢涨到上限，缺吃缺喝就往下掉
-  const target = rt.hungry || rt.thirsty ? (rt.hungry && rt.thirsty ? 5 : 25) : moraleMax();
-  S.morale += (target - S.morale) * Math.min(1, 0.04 * dt);
+  // 士气：靠满足居民心愿往上涨，没人管就慢慢回到平常水平（不会因为缺吃少喝掉下去）
+  S.morale = Math.max(0, Math.min(moraleMax(), S.morale + (MORALE_REST - S.morale) * Math.min(1, 0.003 * dt)));
 
   // 来人 / 走人
   if (S.pop < housing() && S.morale >= 45) {
     rt.arriveT += dt;
     if (rt.arriveT >= ARRIVE_EVERY) { rt.arriveT = 0; S.pop++; if (!offline) rt.onEvent?.({ e: 'arrive' }); }
   } else rt.arriveT = 0;
-  if (S.morale < 20 && atHome() > 3) {
-    rt.leaveT += dt;
-    if (rt.leaveT >= 30) { rt.leaveT = 0; S.pop--; if (!offline) rt.onEvent?.({ e: 'leave' }); }
-  } else rt.leaveT = 0;
   if (S.pop > housing() + 2) S.pop = Math.max(awayCrew() + 1, housing() + 2); // 拆了帐篷，挤不下的人走掉
 
   // 订单冷却
@@ -723,6 +810,7 @@ export function tick(dt: number, offline = false) {
     updatePickups(dt);
     updateLeader(dt);
     updateWalkers(dt, staff);
+    updateWishes(dt);
     for (const f of rt.floaters) f.t += dt;
     rt.floaters = rt.floaters.filter(f => f.t < 1.3);
   }
@@ -807,7 +895,8 @@ function tryHaul(w: Walker, home: Building): boolean {
   if (!res) return false;
   const cc = carryCap(home);
   const n = Math.min(Math.floor(home.buffer), cc, Math.floor(storageCap() - S.res[res]));
-  if (n < Math.min(3, cc)) return false;
+  const lastBit = !!def(home.type).convert && !home.queue; // 工坊做完一批，剩一两份也搬走
+  if (n < (lastBit ? 1 : Math.min(3, cc))) return false;
   home.buffer -= n;
   w.carry = { res, n };
   const drops = S.buildings.filter(b => working(b) && (b.type === 'hq' || b.type === 'storage'))
