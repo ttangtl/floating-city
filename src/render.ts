@@ -1,11 +1,12 @@
 import { GRID, DAY_LEN, def, type BType } from './data';
 import {
   S, rt, isRaft, canPlace, canRaft, pinReady, bufCap, storageCap, buildingAt, inReach, hookPos, seaSide, working, idleWorkshop,
+  dockLevel, diveLevel,
 } from './game';
-import { WISH_LIFE } from './data';
+import { WISH_LIFE, baitMax, tankMax } from './data';
 import {
   INK, drawSea, drawRaft, drawBuilding, drawSurvivor, drawPin, drawTimer, drawIcon,
-  drawPickup, drawLeader, drawBoat, drawCargo, drawWish, drawIdle, type LeaderPose,
+  drawPickup, drawLeader, drawBoat, drawCargo, drawWish, drawIdle, drawPlay, type LeaderPose,
 } from './art';
 
 export const view = {
@@ -19,7 +20,7 @@ export const TW = () => 92 * view.zoom;
 
 /** 地图上可点的东西（每帧刷新） */
 export const hits = {
-  pins: [] as { uid: number; x: number; y: number; r: number; kind: 'collect' | 'loot' | 'idle' }[],
+  pins: [] as { uid: number; x: number; y: number; r: number; kind: 'collect' | 'loot' | 'idle' | 'fish' | 'dive' }[],
   wishes: [] as { id: number; x: number; y: number; r: number }[],
   picks: [] as { id: number; x: number; y: number; r: number }[],
 };
@@ -222,6 +223,19 @@ export function draw(now: number) {
   // 头顶提示：施工进度、收获针
   hits.pins = [];
   const cap = storageCap();
+  // 鱼饵 / 空气瓶攒满了：在建筑旁边冒个气泡，点一下就去玩
+  const fishDock = S.buildings.find(b => b.type === 'dock' && working(b) && !b.build);
+  const playAt: [typeof fishDock, 'bait' | 'tank', 'fish' | 'dive', number][] = [];
+  if (fishDock && S.bait >= baitMax(dockLevel())) playAt.push([fishDock, 'bait', 'fish', S.bait]);
+  const diveB = S.buildings.find(b => b.type === 'dive' && working(b) && !b.build);
+  if (diveB && S.tanks >= tankMax(diveLevel())) playAt.push([diveB, 'tank', 'dive', S.tanks]);
+  for (const [b, icon, kind, n] of playAt) {
+    if (!b) continue;
+    const [x, y] = toScreen(b.c, b.r);
+    const px = x + T * 0.34, py = y - T * 0.62;
+    drawPlay(g, px, py, T, icon, n, t + b.uid);
+    hits.pins.push({ uid: b.uid, x: px, y: py, r: T * 0.3, kind });
+  }
   for (const b of S.buildings) {
     const [x, y] = toScreen(b.c, b.r);
     const top = y - T * (b.type === 'hq' ? 1.25 : 0.75);

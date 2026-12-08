@@ -1,6 +1,7 @@
 import './style.css';
 import {
   RES, RES_IDS, BUILDABLE, QUESTS, SITES, HQ_MAX, DAY_LEN, HARBOR_SPEED, HARBOR_LOOT, HQ_NEED_LV, LEVEL_MAX, AUTO_LV, XP,
+  FISH, RELICS, TIER_NAME, BAIT_EVERY, TANK_EVERY, baitMax, tankMax, o2Secs, RELIC_MORALE,
   def, levelCost, workersAt, xpNeed, levelCoins, queueCap, wishCap, type Cost, type Res, type BType,
 } from './data';
 import {
@@ -9,16 +10,18 @@ import {
   canRaft, buyRaft, nextRaftCost, fulfill, skipOrder, orderReady, questProgress, claimQuest, builders, busyBuilders, working,
   awayCrew, orderHook, leaderGo, grantWish, enqueue, maxBatch, toggleAuto, canAuto, isWorkshop,
   harbor, siteTrips, siteDone, siteUnlocked, expedTime, expedCheck, startExped, claimExped,
+  dockLevel, diveLevel, diveDock, useTank, isNight,
   type Building,
 } from './game';
 import { initRender, draw, view, toTile, zoomAt, clampCamera, hits, centerOn, resize, dayTime } from './render';
-import { iconURL, buildingURL, siteURL, boatURL, drawBuilding, drawRaft, type IconKind } from './art';
+import { iconURL, buildingURL, siteURL, boatURL, fishURL, relicURL, drawBuilding, drawRaft, type IconKind } from './art';
+import { openFishing, openDiving } from './minigame';
 import { sfx, audio, unlockAudio, setSound, setMusic } from './sfx';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 const canvas = $<HTMLCanvasElement>('#cv'), sheet = $('#sheet'), modal = $('#modal'), hintEl = $('#hint'), questEl = $('#quest');
 
-type Tab = 'build' | 'orders' | 'explore' | 'city' | 'building' | null;
+type Tab = 'build' | 'orders' | 'explore' | 'city' | 'log' | 'building' | null;
 let tab: Tab = null;
 let paused = true;
 let hintTimer = 0;
@@ -116,6 +119,7 @@ function renderSheet(force = false) {
   else if (tab === 'orders') html = ordersHTML();
   else if (tab === 'explore') html = exploreHTML();
   else if (tab === 'city') html = cityHTML();
+  else if (tab === 'log') html = logHTML();
   else if (tab === 'building') {
     const b = S.buildings.find(x => x.uid === view.selected);
     if (!b) return openTab(null);
@@ -238,11 +242,50 @@ function cityHTML() {
       <div><b>${S.stats.salvaged}</b><small>打捞</small></div>
       <div><b>${S.stats.trips}</b><small>出海</small></div>
     </div>
+    <button class="btn big logbtn" data-act="log">图鉴 · 鱼 ${Object.keys(S.fishLog).length}/${FISH.length} · 藏品 ${S.relics.length}/${RELICS.length}</button>
     <p class="tip">居民头上会冒出心愿气泡（现在最多同时 ${wishCap(S.level)} 个），点一下把东西给他：涨经验、涨士气，还有点金币。士气越高大家干活越快；不理也没关系，过一阵心愿会自己消失，不会有人饿着或离开。</p>
     <div class="sub">设置</div>
     <div class="row"><div class="main"><b>音效</b></div><button class="toggle ${audio.sound ? 'on' : ''}" data-act="sound"><i></i></button></div>
     <div class="row"><div class="main"><b>背景音乐</b></div><button class="toggle ${audio.music ? 'on' : ''}" data-act="music"><i></i></button></div>
     <div class="actions"><button class="btn danger" data-act="reset">重新开始</button></div>`;
+}
+
+/** 图鉴：钓到过的鱼、潜水找到的藏品 */
+function logHTML() {
+  const known = FISH.filter(f => S.fishLog[f.id]);
+  const fish = FISH.map(f => {
+    const e = S.fishLog[f.id];
+    return `<div class="lg ${e ? '' : 'unk'}"><img src="${fishURL(f, 96, !!e)}" alt=""><b>${e ? f.name : '？？？'}</b>
+      <small>${e ? (f.tier >= 0 ? `最大 ${e.best} 厘米 · ${e.n} 条` : `捞上来 ${e.n} 次`) : TIER_NAME[f.tier]}${!e && f.night ? ' · 夜里' : ''}</small></div>`;
+  }).join('');
+  const relics = RELICS.map(r => {
+    const has = S.relics.includes(r.id);
+    return `<div class="lg ${has ? '' : 'unk'}"><img src="${relicURL(r.id, 80)}" alt=""><b>${has ? r.name : '？？？'}</b><small>${has ? r.desc : '在海底的保险箱里'}</small></div>`;
+  }).join('');
+  return `${head('图鉴')}
+    <div class="sub" style="margin-top:0">鱼 ${known.length}/${FISH.length}</div>
+    <div class="lgrid">${fish}</div>
+    <p class="tip">在捕鱼台亲手钓。抛得越远越容易碰上大鱼；有的鱼只在夜里咬钩。</p>
+    <div class="sub">旧世界藏品 ${S.relics.length}/${RELICS.length}</div>
+    <div class="lgrid">${relics}</div>
+    <p class="tip">潜水时撬开海底的保险箱，有机会找到。每件藏品让士气上限 +${RELIC_MORALE}。</p>`;
+}
+
+// ---------- 小游戏 ----------
+function playFishing() {
+  if (!dockLevel()) return hint('先要有一座建好的捕鱼台', 'bad');
+  if (S.bait < 1) return hint(`鱼饵用完了，每 ${BAIT_EVERY} 秒长一份`, 'bad');
+  setMode('none'); openTab(null);
+  paused = true;
+  openFishing(() => { paused = false; last = performance.now(); save(); renderHUD(); });
+}
+function playDiving() {
+  if (!diveDock()) return hint('先建一座潜水船坞', 'bad');
+  if (!useTank()) return hint(`空气瓶还没灌满，每 ${TANK_EVERY} 秒灌一瓶`, 'bad');
+  setMode('none'); openTab(null);
+  paused = true;
+  sfx.splash();
+  openDiving(() => { paused = false; last = performance.now(); save(); renderHUD(); });
 }
 
 function buildingHTML(b: Building) {
@@ -283,7 +326,17 @@ function buildingHTML(b: Building) {
       ${got < need ? `<p class="tip" style="margin:0 2px 8px;color:var(--red)">人手不够，产量打折。多搭帐篷让更多人来。</p>` : ''}
       ${full ? `<p class="tip" style="margin:0 2px 8px;color:var(--red)">${RES[res].name}的仓库满了，没地方放。建仓库或升级指挥塔。</p>`
         : `<p class="tip" style="margin:0 2px 8px">工人会自己把货搬去最近的指挥塔或仓库，离得近搬得快。</p>`}
-      ${b.buffer >= 1 && !full ? `<button class="btn go big" data-act="collect" style="margin-bottom:10px">直接收走 ${Math.floor(b.buffer)} ${RES[res].name}</button>` : ''}`;
+      ${b.buffer >= 1 && !full ? `<button class="btn go big" data-act="collect" style="margin-bottom:10px">直接收走 ${Math.floor(b.buffer)} ${RES[res].name}</button>` : ''}
+      ${b.type === 'dock' && b.level ? `<div class="play"><img src="${iconURL('bait', 64)}" alt=""><div class="t"><b>亲手钓鱼</b>
+        <small>鱼饵 ${S.bait}/${baitMax(dockLevel())}${S.bait < baitMax(dockLevel()) ? ` · ${Math.ceil(BAIT_EVERY - S.baitT)} 秒后再长一份` : ''}${isNight() ? ' · 现在是夜里，有的鱼只在夜里出来' : ''}</small></div>
+        <button class="btn go" data-act="fish" ${S.bait ? '' : 'disabled'}>去钓</button></div>` : ''}`;
+  } else if (b.type === 'dive') {
+    const tm = tankMax(diveLevel());
+    body += `<div class="stats">
+      <div><b>${S.tanks}/${tm || tankMax(1)}</b><small>空气瓶</small></div><div><b>${o2Secs(Math.max(1, b.level))}秒</b><small>一瓶能撑</small></div>
+      <div><b>${S.relics.length}/${RELICS.length}</b><small>藏品</small></div></div>
+      <p class="tip" style="margin:0 2px 8px">${d.desc}。每升一级，一瓶气多撑 6 秒，空气瓶存得更多。${b.level && S.tanks < tm ? `下一瓶还要 ${Math.ceil(TANK_EVERY - S.tankT)} 秒。` : ''}</p>
+      ${b.level ? `<button class="btn go big" data-act="dive" style="margin-bottom:10px" ${S.tanks ? '' : 'disabled'}>${S.tanks ? '背上空气瓶，下水' : '空气瓶还没灌满'}</button>` : ''}`;
   } else if (b.type === 'hq') {
     body += `<div class="stats">
       <div><b>${housing()}</b><small>总床位</small></div><div><b>${storageCap()}</b><small>仓储</small></div><div><b>${builders()}</b><small>工匠</small></div></div>
@@ -391,6 +444,9 @@ sheet.addEventListener('click', e => {
     renderSheet(true);
   }
   if (act === 'auto' && b) { toggleAuto(b); sfx.tap(); save(); renderSheet(true); }
+  if (act === 'fish') playFishing();
+  if (act === 'dive') playDiving();
+  if (act === 'log') openTab('log');
   if (act === 'chart') { setMode('none'); openTab('explore'); }
   if (act === 'unload') unload();
   if (act === 'depart') {
@@ -463,6 +519,8 @@ function tapAt(x: number, y: number) {
       if (n) { sfx.build(); hint(`${def(b.type).name}开工：${n} 份${RES[def(b.type).convert!.res].name}`); save(); }
       return;
     }
+    if (p.kind === 'fish') return playFishing();
+    if (p.kind === 'dive') return playDiving();
     if (b) collect(b);
     return;
   }

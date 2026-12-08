@@ -126,6 +126,28 @@ export const sfx = {
     [784, 988, 1175, 1568].forEach((f, i) => tone(f, t + i * 0.05, 0.25, 'square', 0.035, sfxBus));
     noise(t + 0.15, 0.4, 0.04, 6000, 2);
   },
+  bite() { // 鱼咬钩
+    if (!ac || !audio.sound) return;
+    const t = ac.currentTime;
+    tone(880, t, 0.08, 'square', 0.06, sfxBus); tone(1320, t + 0.08, 0.12, 'square', 0.06, sfxBus);
+  },
+  reel() { // 收线的咔哒声
+    if (!ac || !audio.sound || !throttle('reel', 90)) return;
+    tone(1800 + Math.random() * 300, ac.currentTime, 0.025, 'square', 0.02, sfxBus);
+  },
+  snap() { // 线断了
+    if (!ac || !audio.sound) return;
+    const t = ac.currentTime;
+    noise(t, 0.18, 0.2, 3000, 2, 800); tone(400, t, 0.3, 'sawtooth', 0.05, sfxBus, 80);
+  },
+  bubble() {
+    if (!ac || !audio.sound || !throttle('bubble', 160)) return;
+    tone(500 + Math.random() * 400, ac.currentTime, 0.07, 'sine', 0.05, sfxBus, 1200);
+  },
+  alarm() { // 氧气快没了
+    if (!ac || !audio.sound || !throttle('alarm', 900)) return;
+    tone(660, ac.currentTime, 0.12, 'triangle', 0.07, sfxBus); tone(660, ac.currentTime + 0.18, 0.12, 'triangle', 0.07, sfxBus);
+  },
   fanfare() { // 打烊 / 乐园升级
     if (!ac || !audio.sound) return;
     const t = ac.currentTime;

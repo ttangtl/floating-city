@@ -4,8 +4,9 @@ import {
   WISHES, WISH_EVERY, WISH_LIFE, WISH_MORALE, MORALE_REST, wishCap,
   PICKUPS, HOOK_REACH, PICK_EVERY, PICK_MAX, CASTAWAY_CHANCE, PICK_HQ_BONUS,
   SITES, HARBOR_SPEED, HARBOR_LOOT, REPEAT_LOOT,
+  BAIT_EVERY, baitMax, FISH, BOTTLE_NOTES, TANK_EVERY, tankMax, RELICS, RELIC_MORALE, DAY_LEN,
   def, levelCost, levelTime, workersAt, rateMult, raftCost,
-  type Res, type Cost, type BType, type PickKind,
+  type Res, type Cost, type BType, type PickKind, type FishDef,
 } from './data';
 
 export interface Building {
@@ -35,7 +36,11 @@ export interface State {
   clock: number;
   orders: Order[];
   quest: number;
-  stats: { made: Partial<Record<Res, number>>; orders: number; rafts: number; salvaged: number; rescued: number; trips: number; wishes: number };
+  stats: { made: Partial<Record<Res, number>>; orders: number; rafts: number; salvaged: number; rescued: number; trips: number; wishes: number; caught: number; dives: number };
+  bait: number; baitT: number;   // 鱼饵：慢慢长回来
+  tanks: number; tankT: number;  // 压缩空气瓶：慢慢灌满
+  fishLog: Record<string, { n: number; best: number }>; // 图鉴：钓到过几条、最大多长
+  relics: string[];              // 找到的旧世界藏品
   exped: { site: number; left: number; total: number; crew: number } | null; // 正在外面的探索船
   expedLoot: ExpedLoot | null;  // 船回来了，货还没卸
   sites: number[];        // 每个地点去过几趟
@@ -115,7 +120,8 @@ function newState(): State {
   const s: State = {
     v: SAVE_V, level: 1, xp: 0,
     coins: START.coins, res: { ...START.res }, rafts, buildings: [], pop: START.survivors, morale: 60, clock: 0,
-    orders: [], quest: 0, stats: { made: {}, orders: 0, rafts: 0, salvaged: 0, rescued: 0, trips: 0, wishes: 0 },
+    orders: [], quest: 0, stats: { made: {}, orders: 0, rafts: 0, salvaged: 0, rescued: 0, trips: 0, wishes: 0, caught: 0, dives: 0 },
+    bait: baitMax(1), baitT: 0, tanks: 0, tankT: 0, fishLog: {}, relics: [],
     exped: null, expedLoot: null, sites: [],
     nextUid: 1, lastSeen: Date.now(), tutorial: 0,
   };
@@ -147,12 +153,18 @@ export function load(): { hasSave: boolean; away: number; gained: Partial<Record
     const old = JSON.parse(raw) as Partial<State>;
     const fresh = newState();
     S = { ...fresh, ...old, stats: { ...fresh.stats, ...old.stats } };
-    if (old.v !== SAVE_V) { // 旧存档：任务线从头走一遍，建好的东西直接领奖；营地等级按已有的建筑补上
+    if (old.v === 3) { // v3 → v4：任务线中间插了钓鱼、潜水的任务，按原来做到哪一条换算过来
+      let seen = 0, q = QUESTS.length;
+      for (let i = 0; i < QUESTS.length; i++) if (!QUESTS[i].since) { if (seen === old.quest) { q = i; break; } seen++; }
+      S.quest = q; S.v = SAVE_V;
+      S.bait = baitMax(dockLevel());
+    } else if (old.v !== SAVE_V) { // 更早的存档：任务线从头走一遍，建好的东西直接领奖；营地等级按已有的建筑补上
       S.quest = 0; S.v = SAVE_V;
       const hq = S.buildings.find(b => b.type === 'hq')!;
       S.level = Math.max(old.level ?? 1, HQ_NEED_LV[hq.level] ?? 1, ...S.buildings.filter(b => b.type !== 'hq').map(b => def(b.type).unlockLv));
       S.xp = old.xp ?? 0;
       for (const b of S.buildings) if (def(b.type).convert && b.level >= AUTO_LV) b.auto ??= true; // 老工坊照旧自己转
+      S.bait = baitMax(dockLevel());
     }
     resetRuntime();
     fillOrders();
@@ -213,7 +225,7 @@ export function housing() {
   return n;
 }
 export function moraleMax() {
-  let m = 72;
+  let m = 72 + S.relics.length * RELIC_MORALE;
   for (const b of S.buildings) if (working(b)) m += (def(b.type).morale ?? 0) * b.level;
   return Math.min(100, m);
 }
@@ -282,7 +294,7 @@ export type BuildCheck = { ok: true } | { ok: false; why: string };
 export function canBuildType(t: BType): BuildCheck {
   const d = def(t);
   if (S.level < d.unlockLv) return { ok: false, why: `营地 ${d.unlockLv} 级解锁` };
-  if (countOf(t) >= d.max(hqLevel())) return { ok: false, why: t === 'harbor' ? '码头只能有一座' : '数量已满，先升级指挥塔' };
+  if (countOf(t) >= d.max(hqLevel())) return { ok: false, why: d.max(99) === 1 ? `${d.name}只能有一座` : '数量已满，先升级指挥塔' };
   if (busyBuilders() >= builders()) return { ok: false, why: '工匠都在忙，等手上的活干完' };
   if (!canAfford(levelCost(t, 1))) return { ok: false, why: '材料不够' };
   return { ok: true };
@@ -294,7 +306,8 @@ export function seaSide(c: number, r: number): [number, number] | null {
   for (const [dc, dr] of DIRS) if (!isRaft(c + dc, r + dr)) return [dc, dr];
   return null;
 }
-export const canPlace = (t: BType, c: number, r: number) => freeTile(c, r) && (t !== 'harbor' || !!seaSide(c, r));
+export const needsSea = (t: BType) => t === 'harbor' || t === 'dive';
+export const canPlace = (t: BType, c: number, r: number) => freeTile(c, r) && (!needsSea(t) || !!seaSide(c, r));
 
 export function startBuild(t: BType, c: number, r: number): boolean {
   if (!canBuildType(t).ok || !canPlace(t, c, r)) return false;
@@ -422,6 +435,10 @@ export function questProgress(): { have: number; need: number } | null {
     case 'site': return { have: S.sites[ch.i] ?? 0, need: SITES[ch.i].trips };
     case 'wishes': return { have: S.stats.wishes, need: ch.n };
     case 'lv': return { have: S.level, need: ch.n };
+    case 'caught': return { have: S.stats.caught, need: ch.n };
+    case 'species': return { have: Object.keys(S.fishLog).filter(id => FISH.find(f => f.id === id)!.tier >= 0).length, need: ch.n };
+    case 'dives': return { have: S.stats.dives, need: ch.n };
+    case 'relics': return { have: S.relics.length, need: ch.n };
   }
 }
 export function claimQuest(): boolean {
@@ -494,6 +511,73 @@ export function grantWish(id: number): HookCheck {
   rt.onEvent?.({ e: 'wish' });
   addXp(xp);
   return { ok: true };
+}
+
+// ---------- 钓鱼 ----------
+export const dockLevel = () => Math.max(0, ...S.buildings.filter(b => b.type === 'dock' && working(b)).map(b => b.level));
+export const isNight = () => { const d = (S.clock % DAY_LEN) / DAY_LEN; return d >= 0.72 && d < 0.94; };
+export const species = (id: string) => FISH.find(f => f.id === id)!;
+export function useBait(): boolean {
+  if (S.bait < 1) return false;
+  S.bait--;
+  return true;
+}
+/** 鱼咬钩：抛得越远，越容易碰上大鱼 */
+export function rollFish(power: number): FishDef {
+  const night = isNight();
+  const pool = FISH.filter(f => f.minPow <= power + 0.08 && (!f.night || night));
+  const w = (f: FishDef) => f.weight * (f.tier > 0 ? 1 + power * f.tier * 0.9 : f.tier < 0 ? 1.2 - power * 0.6 : 1.25 - power * 0.5);
+  let roll = Math.random() * pool.reduce((a, f) => a + w(f), 0);
+  for (const f of pool) if ((roll -= w(f)) <= 0) return f;
+  return pool[0];
+}
+export interface Catch { fish: FishDef; size: number; got: Cost; xp: number; first: boolean; record: boolean; note?: string }
+/** 鱼拉上来了：记图鉴、给东西、给经验 */
+export function landFish(f: FishDef): Catch {
+  const size = Math.round(f.size[0] + (f.size[1] - f.size[0]) * Math.pow(Math.random(), 1.6)); // 大个头少见
+  const big = (size - f.size[0]) / Math.max(1, f.size[1] - f.size[0]);
+  const got: Cost = {};
+  for (const [r, v] of Object.entries(f.reward)) got[r as keyof Cost] = Math.max(1, Math.round((v ?? 0) * (0.8 + big * 0.6)));
+  const log = S.fishLog[f.id];
+  const first = !log, record = !!log && size > log.best;
+  S.fishLog[f.id] = { n: (log?.n ?? 0) + 1, best: Math.max(log?.best ?? 0, size) };
+  if (first && f.tier >= 0) got.coins = (got.coins ?? 0) + 20 * (f.tier + 1);
+  grant(got, true);
+  S.stats.caught++;
+  if (got.fish) S.stats.made.fish = (S.stats.made.fish ?? 0) + got.fish;
+  const xp = f.xp + (first ? XP.newFish : 0);
+  addXp(xp);
+  return { fish: f, size, got, xp, first, record, note: f.shape === 'bottle' ? BOTTLE_NOTES[Math.floor(Math.random() * BOTTLE_NOTES.length)] : undefined };
+}
+
+// ---------- 潜水 ----------
+export const diveDock = () => S.buildings.find(b => b.type === 'dive' && working(b));
+export const diveLevel = () => diveDock()?.level ?? 0;
+export function useTank(): boolean {
+  if (S.tanks < 1 || !diveDock()) return false;
+  S.tanks--;
+  return true;
+}
+/** 还没找到的藏品里随机挑一件；都找齐了返回 null */
+export function rollRelic(): string | null {
+  const left = RELICS.filter(r => !S.relics.includes(r.id));
+  return left.length ? left[Math.floor(Math.random() * left.length)].id : null;
+}
+/** 上岸结算。ok=false：氧气耗尽被拽上来，东西掉一半（藏品不会掉） */
+export function finishDive(haul: Cost, relics: string[], safes: number, ok: boolean): { got: Cost; xp: number } {
+  const got: Cost = {};
+  for (const [k, v] of Object.entries(haul)) { const n = ok ? v ?? 0 : Math.floor((v ?? 0) / 2); if (n > 0) got[k as keyof Cost] = n; }
+  for (const id of relics) {
+    if (S.relics.includes(id)) continue;
+    S.relics.push(id);
+    got.coins = (got.coins ?? 0) + (RELICS.find(r => r.id === id)?.coins ?? 0);
+  }
+  grant(got, true);
+  S.stats.dives++;
+  const items = Object.values(got).reduce((a, v) => a + (v ?? 0), 0);
+  const xp = Math.round((XP.dive + safes * XP.safe + relics.length * XP.relic + Math.min(30, items / 4)) * (ok ? 1 : 0.5));
+  addXp(xp);
+  return { got, xp };
 }
 
 // ---------- 出海探索 ----------
@@ -761,6 +845,7 @@ export function tick(dt: number, offline = false) {
       b.level = b.build.to;
       b.build = undefined;
       addXp(XP.build(b.level), offline);
+      if (b.type === 'dive' && b.level === 1) S.tanks = Math.max(S.tanks, tankMax(1)); // 船坞刚建好，空气瓶是满的
       if (!offline) rt.onEvent?.({ e: 'built', b });
     }
   }
@@ -786,6 +871,12 @@ export function tick(dt: number, offline = false) {
     // 离线时当作幸存者自己搬完了
     if (offline && b.buffer >= 1) stash(b, Math.floor(b.buffer), cap);
   }
+
+  // 鱼饵、压缩空气慢慢恢复
+  const bm = baitMax(dockLevel());
+  if (S.bait < bm) { S.baitT += dt; while (S.baitT >= BAIT_EVERY && S.bait < bm) { S.baitT -= BAIT_EVERY; S.bait++; } } else S.baitT = 0;
+  const tm = tankMax(diveLevel());
+  if (S.tanks < tm) { S.tankT += dt; while (S.tankT >= TANK_EVERY && S.tanks < tm) { S.tankT -= TANK_EVERY; S.tanks++; } } else S.tankT = 0;
 
   // 探索船
   if (S.exped) {

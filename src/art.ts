@@ -1,5 +1,5 @@
 // 等距视角的程序化美术：木筏、建筑、幸存者、图标全部用 Canvas 画，不依赖图片素材。
-import type { BType, Res, PickKind, SiteArt } from './data';
+import type { BType, Res, PickKind, SiteArt, FishDef } from './data';
 
 export const INK = '#1b2742';
 export const C = {
@@ -275,6 +275,30 @@ export function drawBuilding(g: G, type: BType, cx: number, cy: number, TW: numb
       g.fillRect(m[0] - TW * 0.07, m[1] - TW * 0.025, TW * 0.14, TW * 0.05);
       break;
     }
+    case 'dive': {
+      box(g, cx, cy, TW, 0.86, H * 0.12, '#9aa7b3', '#76838f', '#66727d', 0, 0, lw);
+      // 小吊架
+      const post: Pt = [cx + TW * 0.24, cy - H * 0.02];
+      line(g, post, up(post, H * 1.1), INK, lw * 2.6); line(g, post, up(post, H * 1.1), C.yellow, lw * 1.3);
+      const arm: Pt = [post[0] - TW * 0.2, post[1] - H * 1.0];
+      line(g, up(post, H * 1.1), arm, INK, lw * 2.2); line(g, up(post, H * 1.1), arm, C.yellow, lw);
+      const sway = Math.sin(t * 1.3) * TW * 0.012;
+      line(g, arm, [arm[0] + sway, arm[1] + H * 0.42], INK, 1);
+      // 铜头盔
+      const hx = cx - TW * 0.06, hy = cy - H * 0.32;
+      g.beginPath(); g.arc(hx, hy, TW * 0.12, 0, TAU); g.fillStyle = '#c8873e'; g.fill(); g.lineWidth = lw; g.strokeStyle = INK; g.stroke();
+      g.beginPath(); g.arc(hx + TW * 0.03, hy + TW * 0.005, TW * 0.055, 0, TAU); g.fillStyle = '#8fd0f0'; g.fill(); g.stroke();
+      g.fillStyle = 'rgba(255,255,255,.7)'; g.beginPath(); g.arc(hx + TW * 0.015, hy - TW * 0.015, TW * 0.016, 0, TAU); g.fill();
+      box(g, hx, hy + TW * 0.13, TW, 0.2, H * 0.06, '#a8703c', '#8a5a2e', '#744b26', 0, 0, lw * 0.8);
+      // 两瓶压缩空气
+      cyl(g, cx - TW * 0.3, cy + H * 0.08, TW * 0.045, H * 0.42, C.yellow, '#ffe08a', lw);
+      cyl(g, cx - TW * 0.2, cy + H * 0.2, TW * 0.045, H * 0.42, C.yellow, '#ffe08a', lw);
+      // 下水的梯子
+      const l0: Pt = [cx + TW * 0.1, cy + H * 0.32], l1: Pt = [cx + TW * 0.22, cy + H * 0.2];
+      line(g, l0, [l0[0], l0[1] + H * 0.3], INK, lw * 1.6); line(g, l1, [l1[0], l1[1] + H * 0.3], INK, lw * 1.6);
+      for (let i = 0; i < 3; i++) line(g, [l0[0], l0[1] + H * 0.08 * i], [l1[0], l1[1] + H * 0.08 * i], C.steel, lw * 1.3);
+      break;
+    }
     case 'harbor': {
       box(g, cx, cy, TW, 0.86, H * 0.12, '#b98c55', '#8f6638', '#7d5730', 0, 0, lw);
       // 值班小屋
@@ -361,7 +385,7 @@ export function drawSurvivor(g: G, x: number, y: number, TW: number, look: numbe
 }
 
 // ---------- 图标 ----------
-export type IconKind = Res | 'coins' | 'pop' | 'morale' | 'explore' | 'xp';
+export type IconKind = Res | 'coins' | 'pop' | 'morale' | 'explore' | 'xp' | 'bait' | 'tank';
 
 export function drawIcon(g: G, k: IconKind, x: number, y: number, S: number) {
   const lw = Math.max(1.2, S * 0.07);
@@ -431,6 +455,18 @@ export function drawIcon(g: G, k: IconKind, x: number, y: number, S: number) {
       }
       g.closePath(); g.fillStyle = '#7ad3ff'; g.fill(); g.lineWidth = lw; g.strokeStyle = INK; g.stroke();
       g.fillStyle = 'rgba(255,255,255,.75)'; g.beginPath(); g.arc(x - S * 0.07, y - S * 0.08, S * 0.07, 0, TAU); g.fill();
+      break;
+    }
+    case 'bait': { // 浮漂
+      g.beginPath(); g.arc(x, y + S * 0.06, S * 0.3, 0, TAU); g.fillStyle = '#fff'; g.fill(); g.lineWidth = lw; g.strokeStyle = INK; g.stroke();
+      g.beginPath(); g.arc(x, y + S * 0.06, S * 0.3, Math.PI, 0); g.closePath(); g.fillStyle = C.red; g.fill(); g.stroke();
+      line(g, [x, y - S * 0.24], [x, y - S * 0.46], INK, lw * 1.4);
+      break;
+    }
+    case 'tank': { // 压缩空气瓶
+      g.beginPath(); g.roundRect(x - S * 0.2, y - S * 0.3, S * 0.4, S * 0.72, S * 0.18); g.fillStyle = C.yellow; g.fill(); g.lineWidth = lw; g.strokeStyle = INK; g.stroke();
+      g.beginPath(); g.rect(x - S * 0.08, y - S * 0.44, S * 0.16, S * 0.15); g.fillStyle = C.steel; g.fill(); g.stroke();
+      g.fillStyle = 'rgba(255,255,255,.6)'; g.fillRect(x - S * 0.12, y - S * 0.18, S * 0.06, S * 0.4);
       break;
     }
     case 'explore': { // 罗盘
@@ -516,7 +552,7 @@ export function buildingURL(t: BType, px = 120) {
   const id = `b:${t}:${px}`;
   if (!cache.has(id)) {
     const cv = document.createElement('canvas'); cv.width = cv.height = px;
-    const tall = t === 'hq' ? 0.55 : t === 'salvage' || t === 'dock' || t === 'harbor' ? 0.78 : 0.85;
+    const tall = t === 'hq' ? 0.55 : t === 'salvage' || t === 'dock' || t === 'harbor' || t === 'dive' ? 0.78 : 0.85;
     drawBuilding(cv.getContext('2d')!, t, px / 2, px * (t === 'hq' ? 0.8 : 0.68), px * tall, 2, 0.7);
     cache.set(id, cv.toDataURL());
   }
@@ -798,4 +834,166 @@ export function drawIdle(g: G, x: number, y: number, TW: number, res: Res, t: nu
   g.beginPath(); g.arc(x + r * 0.72, yy - r * 0.72, r * 0.46, 0, TAU); g.fillStyle = '#4cc27a'; g.fill(); g.lineWidth = 1.6; g.strokeStyle = INK; g.stroke();
   g.strokeStyle = '#fff'; g.lineWidth = 2.2; g.lineCap = 'round';
   g.beginPath(); g.moveTo(x + r * 0.5, yy - r * 0.72); g.lineTo(x + r * 0.94, yy - r * 0.72); g.moveTo(x + r * 0.72, yy - r * 0.94); g.lineTo(x + r * 0.72, yy - r * 0.5); g.stroke();
+}
+
+// ---------- 鱼和藏品 ----------
+/** 侧面的一条鱼。len：体长像素；face：1 朝右 / -1 朝左；wag：摆尾相位 */
+export function drawFish(g: G, f: FishDef, x: number, y: number, len: number, face = 1, wag = 0) {
+  const L = len, lw = Math.max(1.2, L * 0.03);
+  g.save(); g.translate(x, y); g.scale(face, 1);
+  g.lineJoin = 'round'; g.strokeStyle = INK; g.lineWidth = lw;
+  if (f.shape === 'boot') {
+    g.beginPath(); g.moveTo(-L * 0.25, -L * 0.45); g.lineTo(L * 0.05, -L * 0.45); g.lineTo(L * 0.05, -L * 0.05); g.lineTo(L * 0.45, L * 0.02);
+    g.quadraticCurveTo(L * 0.5, L * 0.2, L * 0.4, L * 0.22); g.lineTo(-L * 0.28, L * 0.22); g.closePath();
+    g.fillStyle = f.color; g.fill(); g.stroke();
+    g.fillStyle = INK; g.fillRect(-L * 0.3, L * 0.16, L * 0.74, L * 0.07);
+    line(g, [-L * 0.2, -L * 0.3], [L * 0.0, -L * 0.3], f.belly, lw);
+    g.restore(); return;
+  }
+  if (f.shape === 'bottle') {
+    g.rotate(-0.5);
+    g.beginPath(); g.roundRect(-L * 0.35, -L * 0.17, L * 0.55, L * 0.34, L * 0.1); g.fillStyle = f.color; g.fill(); g.stroke();
+    g.beginPath(); g.rect(L * 0.2, -L * 0.07, L * 0.15, L * 0.14); g.fill(); g.stroke();
+    g.beginPath(); g.rect(L * 0.35, -L * 0.08, L * 0.07, L * 0.16); g.fillStyle = '#a8703c'; g.fill(); g.stroke();
+    g.beginPath(); g.roundRect(-L * 0.25, -L * 0.08, L * 0.32, L * 0.16, 2); g.fillStyle = C.cream; g.fill(); g.lineWidth = lw * 0.6; g.stroke();
+    g.fillStyle = 'rgba(255,255,255,.55)'; g.fillRect(-L * 0.3, -L * 0.13, L * 0.4, L * 0.04);
+    g.restore(); return;
+  }
+  const ry = f.shape === 'puff' ? L * 0.36 : f.shape === 'sword' ? L * 0.15 : f.shape === 'tuna' ? L * 0.21 : L * 0.2;
+  const rx = L * (f.shape === 'puff' ? 0.36 : 0.4);
+  const tw = Math.sin(wag) * ry * 0.35;
+  // 背鳍
+  if (f.shape === 'sword') {
+    g.beginPath(); g.moveTo(-rx * 0.5, -ry * 0.8); g.quadraticCurveTo(-rx * 0.1, -ry * 3.2, rx * 0.45, -ry * 0.9); g.closePath(); g.fillStyle = '#2d5a8a'; g.fill(); g.stroke();
+  } else if (f.shape !== 'puff') {
+    g.beginPath(); g.moveTo(-rx * 0.3, -ry * 0.85); g.lineTo(rx * 0.05, -ry * 1.45); g.lineTo(rx * 0.3, -ry * 0.8); g.closePath(); g.fillStyle = f.color; g.fill(); g.stroke();
+  }
+  // 尾巴
+  g.beginPath(); g.moveTo(-rx * 0.88, 0); g.lineTo(-rx - L * 0.2, -ry * 0.9 + tw); g.quadraticCurveTo(-rx - L * 0.1, tw, -rx - L * 0.2, ry * 0.9 + tw); g.closePath();
+  g.fillStyle = f.color; g.fill(); g.stroke();
+  // 身子 + 肚皮
+  g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, TAU); g.fillStyle = f.color; g.fill();
+  g.save(); g.clip(); g.fillStyle = f.belly; g.beginPath(); g.ellipse(0, ry * 0.7, rx * 1.1, ry * 0.75, 0, 0, TAU); g.fill();
+  if (f.shape === 'stripe') { g.strokeStyle = 'rgba(20,40,60,.55)'; g.lineWidth = lw * 1.2; for (let i = 0; i < 5; i++) { const sx = -rx * 0.6 + i * rx * 0.3; g.beginPath(); g.moveTo(sx, -ry); g.quadraticCurveTo(sx + rx * 0.12, -ry * 0.5, sx, 0); g.stroke(); } }
+  if (f.shape === 'spots') { g.fillStyle = 'rgba(60,30,15,.45)'; for (let i = 0; i < 9; i++) { g.beginPath(); g.arc(-rx * 0.6 + (i % 5) * rx * 0.3, -ry * 0.45 + Math.floor(i / 5) * ry * 0.45, ry * 0.13, 0, TAU); g.fill(); } }
+  if (f.shape === 'tuna') { g.fillStyle = C.yellow; for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(-rx * 0.6 + i * rx * 0.2, -ry * 0.95); g.lineTo(-rx * 0.5 + i * rx * 0.2, -ry * 0.95); g.lineTo(-rx * 0.55 + i * rx * 0.2, -ry * 1.25); g.closePath(); g.fill(); } }
+  g.restore();
+  g.lineWidth = lw; g.strokeStyle = INK; g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, TAU); g.stroke();
+  if (f.shape === 'puff') { // 一身刺
+    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; line(g, [Math.cos(a) * rx * 0.95, Math.sin(a) * ry * 0.95], [Math.cos(a) * rx * 1.18, Math.sin(a) * ry * 1.18], INK, lw * 0.8); }
+  }
+  // 胸鳍
+  g.beginPath(); g.moveTo(rx * 0.15, ry * 0.15); g.quadraticCurveTo(-rx * 0.1, ry * 0.55, -rx * 0.2, ry * 0.25); g.closePath(); g.fillStyle = f.belly; g.fill(); g.stroke();
+  // 嘴、剑
+  if (f.shape === 'sword') { g.beginPath(); g.moveTo(rx * 0.9, -ry * 0.25); g.lineTo(rx + L * 0.42, -ry * 0.05); g.lineTo(rx * 0.92, ry * 0.1); g.closePath(); g.fillStyle = '#2d5a8a'; g.fill(); g.stroke(); }
+  // 灯笼
+  if (f.shape === 'lantern') {
+    const bx = rx * 1.15, by = -ry * 2.1;
+    g.beginPath(); g.moveTo(rx * 0.35, -ry * 0.9); g.quadraticCurveTo(rx * 0.9, -ry * 2.6, bx, by); g.lineWidth = lw; g.stroke();
+    const gr = g.createRadialGradient(bx, by, 0, bx, by, ry * 1.2); gr.addColorStop(0, 'rgba(255,240,140,.9)'); gr.addColorStop(1, 'rgba(255,240,140,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(bx, by, ry * 1.2, 0, TAU); g.fill();
+    g.beginPath(); g.arc(bx, by, ry * 0.3, 0, TAU); g.fillStyle = '#fff6b0'; g.fill(); g.stroke();
+    g.strokeStyle = '#fff'; g.lineWidth = lw * 0.6;
+    for (let i = 0; i < 3; i++) { g.beginPath(); g.moveTo(rx * 0.6 + i * rx * 0.1, ry * 0.2); g.lineTo(rx * 0.65 + i * rx * 0.1, ry * 0.42); g.stroke(); }
+  }
+  // 眼睛
+  const eyes: [number, number][] = f.shape === 'eyes' ? [[rx * 0.62, -ry * 0.35], [rx * 0.38, -ry * 0.55], [rx * 0.4, -ry * 0.12]] : [[rx * 0.6, -ry * 0.25]];
+  for (const [ex, ey] of eyes) {
+    const er = Math.max(1.5, ry * (f.shape === 'puff' ? 0.2 : 0.26));
+    g.beginPath(); g.arc(ex, ey, er, 0, TAU); g.fillStyle = '#fff'; g.fill(); g.lineWidth = lw * 0.7; g.strokeStyle = INK; g.stroke();
+    g.beginPath(); g.arc(ex + er * 0.25, ey, er * 0.5, 0, TAU); g.fillStyle = INK; g.fill();
+  }
+  g.restore();
+}
+
+/** 旧世界藏品的小图 */
+export function drawRelic(g: G, id: string, x: number, y: number, S: number) {
+  const lw = Math.max(1.2, S * 0.05);
+  g.lineJoin = 'round'; g.strokeStyle = INK; g.lineWidth = lw;
+  switch (id) {
+    case 'watch':
+      g.fillStyle = '#6b4a32'; g.fillRect(x - S * 0.12, y - S * 0.45, S * 0.24, S * 0.9); g.strokeRect(x - S * 0.12, y - S * 0.45, S * 0.24, S * 0.9);
+      g.beginPath(); g.arc(x, y, S * 0.27, 0, TAU); g.fillStyle = '#d8dee4'; g.fill(); g.stroke();
+      g.beginPath(); g.arc(x, y, S * 0.2, 0, TAU); g.fillStyle = '#fff'; g.fill();
+      line(g, [x, y], [x, y - S * 0.14], INK, lw); line(g, [x, y], [x + S * 0.1, y + S * 0.04], INK, lw);
+      break;
+    case 'radio':
+      g.beginPath(); g.roundRect(x - S * 0.4, y - S * 0.2, S * 0.8, S * 0.48, S * 0.08); g.fillStyle = '#b4743c'; g.fill(); g.stroke();
+      g.beginPath(); g.arc(x - S * 0.15, y + S * 0.04, S * 0.15, 0, TAU); g.fillStyle = '#e9dcc0'; g.fill(); g.stroke();
+      g.beginPath(); g.arc(x + S * 0.22, y - S * 0.02, S * 0.07, 0, TAU); g.fillStyle = C.yellow; g.fill(); g.stroke();
+      line(g, [x + S * 0.25, y - S * 0.2], [x + S * 0.4, y - S * 0.5], INK, lw);
+      break;
+    case 'marbles':
+      g.beginPath(); g.moveTo(x - S * 0.3, y + S * 0.3); g.quadraticCurveTo(x - S * 0.42, y - S * 0.12, x - S * 0.12, y - S * 0.25); g.lineTo(x + S * 0.12, y - S * 0.25);
+      g.quadraticCurveTo(x + S * 0.42, y - S * 0.12, x + S * 0.3, y + S * 0.3); g.closePath(); g.fillStyle = '#c9b48a'; g.fill(); g.stroke();
+      line(g, [x - S * 0.16, y - S * 0.25], [x + S * 0.16, y - S * 0.25], C.red, lw * 1.4);
+      for (const [dx, col] of [[-0.3, C.teal], [0.35, C.red], [0.05, C.yellow]] as const) { g.beginPath(); g.arc(x + S * dx, y + S * 0.36, S * 0.09, 0, TAU); g.fillStyle = col; g.fill(); g.stroke(); }
+      break;
+    case 'harmonica':
+      g.beginPath(); g.roundRect(x - S * 0.42, y - S * 0.14, S * 0.84, S * 0.28, S * 0.05); g.fillStyle = '#b8c2cb'; g.fill(); g.stroke();
+      g.fillStyle = INK; for (let i = 0; i < 6; i++) g.fillRect(x - S * 0.34 + i * S * 0.12, y - S * 0.03, S * 0.06, S * 0.08);
+      g.fillStyle = 'rgba(168,100,58,.6)'; g.fillRect(x + S * 0.1, y - S * 0.12, S * 0.2, S * 0.07);
+      break;
+    case 'trophy':
+      g.beginPath(); g.moveTo(x - S * 0.28, y - S * 0.38); g.lineTo(x + S * 0.28, y - S * 0.38); g.quadraticCurveTo(x + S * 0.26, y + S * 0.05, x, y + S * 0.08);
+      g.quadraticCurveTo(x - S * 0.26, y + S * 0.05, x - S * 0.28, y - S * 0.38); g.fillStyle = C.yellow; g.fill(); g.stroke();
+      g.beginPath(); g.arc(x - S * 0.3, y - S * 0.22, S * 0.1, Math.PI * 0.5, Math.PI * 1.5); g.stroke();
+      g.beginPath(); g.arc(x + S * 0.3, y - S * 0.22, S * 0.1, -Math.PI * 0.5, Math.PI * 0.5); g.stroke();
+      g.fillStyle = C.yellowDeep; g.fillRect(x - S * 0.05, y + S * 0.08, S * 0.1, S * 0.18); g.strokeRect(x - S * 0.05, y + S * 0.08, S * 0.1, S * 0.18);
+      g.fillStyle = '#6b4a32'; g.fillRect(x - S * 0.22, y + S * 0.26, S * 0.44, S * 0.14); g.strokeRect(x - S * 0.22, y + S * 0.26, S * 0.44, S * 0.14);
+      break;
+    case 'photo':
+      g.fillStyle = '#a8703c'; g.fillRect(x - S * 0.38, y - S * 0.3, S * 0.76, S * 0.6); g.strokeRect(x - S * 0.38, y - S * 0.3, S * 0.76, S * 0.6);
+      g.fillStyle = '#cfe6f2'; g.fillRect(x - S * 0.3, y - S * 0.22, S * 0.6, S * 0.44);
+      for (const [dx, h, col] of [[-0.15, 0.1, C.orange], [0.02, 0.14, C.teal], [0.17, 0.05, C.red]] as const) {
+        g.beginPath(); g.arc(x + S * dx, y - S * h, S * 0.06, 0, TAU); g.fillStyle = '#f1c9a5'; g.fill();
+        g.fillStyle = col; g.fillRect(x + S * dx - S * 0.06, y - S * h + S * 0.06, S * 0.12, S * 0.22 + S * h);
+      }
+      break;
+    case 'train':
+      g.fillStyle = C.red; g.fillRect(x - S * 0.4, y - S * 0.12, S * 0.55, S * 0.26); g.strokeRect(x - S * 0.4, y - S * 0.12, S * 0.55, S * 0.26);
+      g.fillStyle = C.navy; g.fillRect(x + S * 0.05, y - S * 0.34, S * 0.3, S * 0.48); g.strokeRect(x + S * 0.05, y - S * 0.34, S * 0.3, S * 0.48);
+      g.fillStyle = INK; g.fillRect(x - S * 0.32, y - S * 0.3, S * 0.1, S * 0.18);
+      for (const dx of [-0.28, -0.02, 0.24]) { g.beginPath(); g.arc(x + S * dx, y + S * 0.2, S * 0.09, 0, TAU); g.fillStyle = C.yellow; g.fill(); g.stroke(); }
+      break;
+    case 'globe':
+      line(g, [x, y + S * 0.3], [x, y + S * 0.42], INK, lw * 1.6);
+      g.fillStyle = '#6b4a32'; g.fillRect(x - S * 0.2, y + S * 0.4, S * 0.4, S * 0.08);
+      g.beginPath(); g.arc(x, y - S * 0.05, S * 0.32, 0, TAU); g.fillStyle = '#4f8fd0'; g.fill(); g.stroke();
+      g.fillStyle = '#7cc46a'; g.beginPath(); g.ellipse(x - S * 0.1, y - S * 0.12, S * 0.08, S * 0.05, 0.4, 0, TAU); g.fill();
+      g.beginPath(); g.ellipse(x + S * 0.12, y + S * 0.05, S * 0.05, S * 0.03, 0, 0, TAU); g.fill();
+      g.beginPath(); g.arc(x, y - S * 0.05, S * 0.4, Math.PI * 0.2, Math.PI * 0.8, true); g.lineWidth = lw; g.stroke();
+      break;
+  }
+}
+
+/** 地图上「可以亲自去玩」的气泡：鱼竿 / 空气瓶 + 剩几次 */
+export function drawPlay(g: G, x: number, y: number, TW: number, kind: 'bait' | 'tank', n: number, t: number) {
+  const r = TW * 0.2, yy = y + Math.sin(t * 3) * r * 0.15;
+  g.beginPath(); g.arc(x, yy, r, 0, TAU); g.fillStyle = kind === 'bait' ? '#fff4d6' : '#dff3ff'; g.fill(); g.lineWidth = 2.4; g.strokeStyle = INK; g.stroke();
+  drawIcon(g, kind, x, yy + r * 0.05, r * 1.35);
+  const bx = x + r * 0.78, by = yy - r * 0.72, br = r * 0.45;
+  g.beginPath(); g.arc(bx, by, br, 0, TAU); g.fillStyle = '#ff4f4f'; g.fill(); g.lineWidth = 1.8; g.stroke();
+  g.fillStyle = '#fff'; g.font = `900 ${Math.round(br * 1.25)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), bx, by + 1);
+}
+
+export function fishURL(f: FishDef, px = 88, known = true) {
+  const id = `f:${f.id}:${px}:${known}`;
+  if (!cache.has(id)) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = px;
+    const g = cv.getContext('2d')!;
+    drawFish(g, f, px * 0.52, px * 0.55, px * (f.shape === 'sword' ? 0.6 : f.shape === 'lantern' ? 0.62 : 0.74), 1, 0.5);
+    if (!known) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = '#3b4660'; g.fillRect(0, 0, px, px); } // 没钓到过：只露个剪影
+    cache.set(id, cv.toDataURL());
+  }
+  return cache.get(id)!;
+}
+export function relicURL(rid: string, px = 80) {
+  const id = `r:${rid}:${px}`;
+  if (!cache.has(id)) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = px;
+    drawRelic(cv.getContext('2d')!, rid, px / 2, px / 2, px * 0.8);
+    cache.set(id, cv.toDataURL());
+  }
+  return cache.get(id)!;
 }
