@@ -1,7 +1,10 @@
-import { GRID, def, type BType, type Res } from './data';
-import { S, rt, isRaft, freeTile, canRaft, pinReady, bufCap, storageCap, orderReady, buildingAt } from './game';
+import { GRID, DAY_LEN, def, type BType, type Res } from './data';
 import {
-  INK, drawSea, drawFlotsam, drawRaft, drawBuilding, drawSurvivor, drawPin, drawTimer, drawNeed, drawOrderBubble, drawIcon,
+  S, rt, isRaft, canPlace, canRaft, pinReady, bufCap, storageCap, orderReady, buildingAt, inReach, hookPos, seaSide, working,
+} from './game';
+import {
+  INK, drawSea, drawRaft, drawBuilding, drawSurvivor, drawPin, drawTimer, drawNeed, drawOrderBubble, drawIcon,
+  drawPickup, drawLeader, drawBoat, drawCargo, type LeaderPose,
 } from './art';
 
 export const view = {
@@ -15,8 +18,9 @@ export const TW = () => 92 * view.zoom;
 
 /** 地图上可点的东西（每帧刷新） */
 export const hits = {
-  pins: [] as { uid: number; x: number; y: number; r: number }[],
+  pins: [] as { uid: number; x: number; y: number; r: number; kind: 'collect' | 'loot' }[],
   orders: [] as { x: number; y: number; w: number; h: number }[],
+  picks: [] as { id: number; x: number; y: number; r: number }[],
 };
 
 let g: CanvasRenderingContext2D;
@@ -71,12 +75,19 @@ export function clampCamera() {
   if (hy > view.H / 2 + lim / 2) view.oy -= hy - (view.H / 2 + lim / 2);
 }
 
-// 漂浮杂物：固定种子，满海都有
-const flotsam = Array.from({ length: 26 }, (_, i) => ({
-  c: ((i * 37) % (GRID + 8)) - 4 + ((i * 13) % 7) / 7,
-  r: ((i * 53) % (GRID + 8)) - 4 + ((i * 29) % 5) / 5,
-  k: i,
-}));
+// ---------- 昼夜（只影响光线） ----------
+/** 一天里的时刻 0~1：0 清晨，0.66 起天色变暗，0.76~0.92 是夜里 */
+export const dayTime = () => (S.clock % DAY_LEN) / DAY_LEN;
+export function nightAmount() {
+  const d = dayTime();
+  if (d < 0.66) return 0;
+  if (d < 0.76) return (d - 0.66) / 0.1;
+  if (d < 0.92) return 1;
+  return 1 - (d - 0.92) / 0.08;
+}
+const duskAmount = () => { const d = dayTime(); return Math.max(0, 1 - Math.abs(d - 0.69) / 0.07); };
+
+const ease = (k: number) => k * k * (3 - 2 * k);
 
 export function draw(now: number) {
   const t = now / 1000, T = TW();
@@ -90,14 +101,6 @@ export function draw(now: number) {
     g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.lineTo(...c); g.lineTo(...d); g.closePath(); g.stroke(); g.setLineDash([]);
   }
 
-  for (const f of flotsam) {
-    const fc = f.c + Math.sin(t * 0.05 + f.k) * 0.6, fr = f.r + Math.cos(t * 0.04 + f.k) * 0.6;
-    if (isRaft(Math.round(fc), Math.round(fr))) continue;
-    const [x, y] = toScreen(fc, fr);
-    if (x < -T || x > view.W + T || y < -T || y > view.H + T) continue;
-    drawFlotsam(g, x, y, T, f.k, t);
-  }
-
   // 木筏
   const rafts = S.rafts.map(k => k.split(',').map(Number) as [number, number]).sort((a, b) => a[0] + a[1] - b[0] - b[1]);
   for (const [c, r] of rafts) {
@@ -108,8 +111,8 @@ export function draw(now: number) {
 
   // 模式提示格
   const pulse = 0.35 + Math.sin(t * 5) * 0.15;
-  if (view.mode === 'build') {
-    for (const [c, r] of rafts) if (freeTile(c, r)) diamond(c, r, `rgba(95,208,138,${pulse})`, 'rgba(40,140,80,.9)');
+  if (view.mode === 'build' && view.placing) {
+    for (const [c, r] of rafts) if (canPlace(view.placing, c, r)) diamond(c, r, `rgba(95,208,138,${pulse})`, 'rgba(40,140,80,.9)');
   }
   if (view.mode === 'raft') {
     for (let r = 0; r < GRID; r++) for (let c = 0; c < GRID; c++) if (canRaft(c, r)) {
@@ -122,7 +125,7 @@ export function draw(now: number) {
   const sel = S.buildings.find(b => b.uid === view.selected);
   if (sel) diamond(sel.c, sel.r, 'rgba(255,255,255,.45)', '#fff');
 
-  // 建筑 + 小人按纵深画
+  // 建筑、小人、漂流物、船：按纵深画
   type Item = { d: number; fn: () => void };
   const items: Item[] = [];
   for (const b of S.buildings) {
@@ -132,11 +135,90 @@ export function draw(now: number) {
   const needs: { x: number; y: number; res: Res }[] = [];
   rt.walkers.forEach((w, i) => {
     const [x, y] = toScreen(w.x, w.y);
-    items.push({ d: w.x + w.y + 0.1, fn: () => drawSurvivor(g, x, y, T, w.look, t, w.path.length > 0) });
-    if ((rt.hungry || rt.thirsty) && i % 3 === 0) needs.push({ x, y: y - T * 0.2, res: rt.hungry && (i % 2 === 0 || !rt.thirsty) ? 'meal' : 'water' });
+    items.push({ d: w.x + w.y + 0.1, fn: () => {
+      drawSurvivor(g, x, y, T, w.look, t, w.path.length > 0);
+      if (w.carry) drawCargo(g, w.carry.res, x, y - T * 0.25, T);
+    } });
+    if ((rt.hungry || rt.thirsty) && i % 3 === 0 && !w.carry) needs.push({ x, y: y - T * 0.2, res: rt.hungry && (i % 2 === 0 || !rt.thirsty) ? 'meal' : 'water' });
   });
+
+  // 漂流物
+  hits.picks = [];
+  for (const p of rt.pickups) {
+    const [x, y] = toScreen(p.x, p.y);
+    if (x < -T || x > view.W + T || y < -T || y > view.H + T) continue;
+    const reach = p.hooked || inReach(p);
+    items.push({ d: p.x + p.y, fn: () => drawPickup(g, p.kind, x, y, T, p.seed, t, reach) });
+    if (!p.hooked) hits.picks.push({ id: p.id, x, y: y - T * 0.06, r: Math.max(24, T * 0.3) });
+  }
+
+  // 探索船：停在码头靠海的一侧；出发和返航各画几秒
+  const hb = S.buildings.find(b => b.type === 'harbor' && working(b));
+  if (hb) {
+    const dir = seaSide(hb.c, hb.r) ?? [1, 0];
+    const ex = S.exped, SAIL = 5, FAR = 9;
+    let k = 0, show = true, out = false;
+    if (ex) {
+      const gone = ex.total - ex.left;
+      if (gone < SAIL) { k = ease(gone / SAIL) * FAR; out = true; }
+      else if (ex.left < SAIL) k = ease(ex.left / SAIL) * FAR;
+      else show = false;
+    }
+    if (show) {
+      const bc = hb.c + dir[0] * (0.95 + k), br = hb.r + dir[1] * (0.95 + k);
+      const [x, y] = toScreen(bc, br);
+      const toSea = dir[0] - dir[1] > 0 ? 1 : -1;
+      const face = ex && !out ? -toSea : toSea;
+      const alpha = Math.min(1, (FAR - k) / 2.5);
+      items.push({ d: bc + br + 0.2, fn: () => { g.globalAlpha = alpha; drawBoat(g, x, y + T * 0.06, T, t, ex ? ex.crew : 0, face, !!ex); g.globalAlpha = 1; } });
+    }
+  }
+
+  // 队长
+  const L = rt.leader;
+  let hand: [number, number] | null = null;
+  if (L.x >= 0) {
+    const [x, y] = toScreen(L.x, L.y);
+    const pose: LeaderPose = L.phase === 'throw' || L.phase === 'reel' ? 'cast' : L.path.length ? 'walk' : L.helping !== null ? 'hammer' : 'stand';
+    items.push({ d: L.x + L.y + 0.15, fn: () => { hand = drawLeader(g, x, y, T, t, pose, L.face); } });
+  }
+
   items.sort((a, b) => a.d - b.d);
   for (const it of items) it.fn();
+
+  // 钩绳
+  const hk = hookPos();
+  if (hk && hand) {
+    const [hx0, hy0] = hand as [number, number];
+    const [px, py] = toScreen(hk[0], hk[1]);
+    const mx = (hx0 + px) / 2, my = Math.min(hy0, py) - T * (L.phase === 'throw' ? 0.5 : 0.12);
+    for (const [col, w] of [[INK, 3.4], ['#f6ecd6', 1.6]] as const) {
+      g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(hx0, hy0); g.quadraticCurveTo(mx, my, px, py - T * 0.05); g.stroke();
+    }
+    g.beginPath(); g.arc(px, py - T * 0.05, Math.max(3, T * 0.035), 0, Math.PI * 2); g.fillStyle = '#dfe6ec'; g.fill(); g.lineWidth = 1.5; g.strokeStyle = INK; g.stroke();
+  }
+
+  // 天色：黄昏偏暖，夜里偏蓝，建筑亮起灯
+  const night = nightAmount(), dusk = duskAmount();
+  if (dusk > 0) { g.fillStyle = `rgba(255,120,40,${0.13 * dusk})`; g.fillRect(0, 0, view.W, view.H); }
+  if (night > 0) {
+    g.fillStyle = `rgba(10,18,52,${0.36 * night})`; g.fillRect(0, 0, view.W, view.H);
+    g.globalCompositeOperation = 'lighter';
+    const lamp = (x: number, y: number, rad: number, a: number) => {
+      const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+      gr.addColorStop(0, `rgba(255,190,90,${a * night})`); gr.addColorStop(1, 'rgba(255,190,90,0)');
+      g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+    };
+    for (const b of S.buildings) {
+      if (!working(b)) continue;
+      const [x, y] = toScreen(b.c, b.r);
+      if (x < -T || x > view.W + T || y < -T || y > view.H + T) continue;
+      lamp(x, y - T * 0.28, T * (b.type === 'hq' ? 1.1 : 0.72), b.type === 'hq' ? 0.42 : 0.3);
+    }
+    if (L.x >= 0) { const [x, y] = toScreen(L.x, L.y); lamp(x, y - T * 0.15, T * 0.5, 0.3); }
+    g.globalCompositeOperation = 'source-over';
+  }
 
   // 头顶提示：施工进度、收获针
   hits.pins = [];
@@ -152,7 +234,16 @@ export function draw(now: number) {
       const d = def(b.type);
       const res = (d.produce?.res ?? d.convert?.res)!;
       drawPin(g, x, top, T, res, t + b.uid, b.buffer >= bufCap(b) || S.res[res] >= cap);
-      hits.pins.push({ uid: b.uid, x, y: top, r: T * 0.32 });
+      hits.pins.push({ uid: b.uid, x, y: top, r: T * 0.32, kind: 'collect' });
+    }
+    if (b.type === 'harbor' && working(b)) {
+      if (S.expedLoot) { // 船回来了：等着卸货
+        drawPin(g, x, top, T, 'coins', t + b.uid, false);
+        hits.pins.push({ uid: b.uid, x, y: top, r: T * 0.36, kind: 'loot' });
+      } else if (S.exped && !b.build) {
+        const left = Math.ceil(S.exped.left);
+        drawTimer(g, x, top + T * 0.1, T, 1 - S.exped.left / S.exped.total, left >= 60 ? `${Math.floor(left / 60)}分${left % 60}秒` : `${left}秒`);
+      }
     }
   }
   for (const n of needs) drawNeed(g, n.x, n.y, T, n.res, t);
@@ -173,12 +264,12 @@ export function draw(now: number) {
   // 飘字
   for (const f of rt.floaters) {
     const [x, y0] = toScreen(f.c, f.r);
-    const p = f.t / 1.3, y = y0 - T * (0.9 + p * 0.6);
-    g.globalAlpha = p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3;
-    const s = T * 0.26;
+    const p = f.t / 1.3, y = y0 - T * ((f.small ? 0.45 : 0.9) + p * 0.6);
+    g.globalAlpha = (p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3) * (f.small ? 0.9 : 1);
+    const s = T * (f.small ? 0.19 : 0.26);
     drawIcon(g, f.res, x - s * 0.5, y, s);
     g.font = `900 ${Math.round(s * 0.8)}px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif`;
-    g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineWidth = 4; g.strokeStyle = INK; g.lineJoin = 'round';
+    g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineWidth = f.small ? 3 : 4; g.strokeStyle = INK; g.lineJoin = 'round';
     g.strokeText(`+${f.n}`, x, y); g.fillStyle = '#fff3b0'; g.fillText(`+${f.n}`, x, y);
     g.globalAlpha = 1;
   }

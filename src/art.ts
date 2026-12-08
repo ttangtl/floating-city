@@ -1,5 +1,5 @@
 // 等距视角的程序化美术：木筏、建筑、幸存者、图标全部用 Canvas 画，不依赖图片素材。
-import type { BType, Res } from './data';
+import type { BType, Res, PickKind, SiteArt } from './data';
 
 export const INK = '#1b2742';
 export const C = {
@@ -275,6 +275,32 @@ export function drawBuilding(g: G, type: BType, cx: number, cy: number, TW: numb
       g.fillRect(m[0] - TW * 0.07, m[1] - TW * 0.025, TW * 0.14, TW * 0.05);
       break;
     }
+    case 'harbor': {
+      box(g, cx, cy, TW, 0.86, H * 0.12, '#b98c55', '#8f6638', '#7d5730', 0, 0, lw);
+      // 值班小屋
+      const shed = box(g, cx, cy - H * 0.12, TW, 0.4, H * 0.5, C.cream, '#d6c7a8', '#c0b190', -0.18, -0.18, lw);
+      roof(g, shed, H * 0.24, C.navy, '#1f2d4d', lw);
+      g.fillStyle = C.yellow; g.fillRect(cx - TW * 0.03, cy - H * 0.62, TW * 0.06, H * 0.16);
+      // 系缆桩
+      cyl(g, cx + TW * 0.27, cy - H * 0.06, TW * 0.035, H * 0.22, C.plankSide, '#a8703c', lw);
+      cyl(g, cx - TW * 0.02, cy + H * 0.26, TW * 0.035, H * 0.22, C.plankSide, '#a8703c', lw);
+      // 救生圈
+      const bx = cx + TW * 0.14, by = cy + H * 0.02;
+      g.lineWidth = TW * 0.035; g.strokeStyle = INK; g.beginPath(); g.ellipse(bx, by, TW * 0.07, TW * 0.045, 0, 0, TAU); g.stroke();
+      g.lineWidth = TW * 0.022; g.strokeStyle = C.red; g.beginPath(); g.ellipse(bx, by, TW * 0.07, TW * 0.045, 0, 0, TAU); g.stroke();
+      g.strokeStyle = '#fff';
+      for (let i = 0; i < 4; i++) { g.beginPath(); g.ellipse(bx, by, TW * 0.07, TW * 0.045, 0, i * TAU / 4, i * TAU / 4 + 0.35); g.stroke(); }
+      // 信号杆：等级越高旗越多
+      const pole: Pt = [cx - TW * 0.3, cy + H * 0.02];
+      line(g, pole, up(pole, H * 1.25), INK, lw * 2.2); line(g, pole, up(pole, H * 1.25), '#d9c9a0', lw * 1.1);
+      const flags = [C.red, C.yellow, C.teal];
+      for (let i = 0; i < Math.min(3, level); i++) {
+        const f = up(pole, H * (1.22 - i * 0.22));
+        g.fillStyle = flags[i]; g.strokeStyle = INK; g.lineWidth = 1; g.beginPath();
+        g.moveTo(...f); g.lineTo(f[0] + TW * (0.12 + Math.sin(t * 4 + i) * 0.01), f[1] + H * 0.07); g.lineTo(f[0], f[1] + H * 0.16); g.closePath(); g.fill(); g.stroke();
+      }
+      break;
+    }
   }
 }
 
@@ -335,7 +361,7 @@ export function drawSurvivor(g: G, x: number, y: number, TW: number, look: numbe
 }
 
 // ---------- 图标 ----------
-export type IconKind = Res | 'coins' | 'pop' | 'morale';
+export type IconKind = Res | 'coins' | 'pop' | 'morale' | 'explore';
 
 export function drawIcon(g: G, k: IconKind, x: number, y: number, S: number) {
   const lw = Math.max(1.2, S * 0.07);
@@ -397,6 +423,13 @@ export function drawIcon(g: G, k: IconKind, x: number, y: number, S: number) {
       g.beginPath(); g.arc(x, y + S * 0.02, S * 0.2, 0.2, Math.PI - 0.2); g.stroke();
       break;
     }
+    case 'explore': { // 罗盘
+      g.beginPath(); g.arc(x, y, S * 0.42, 0, TAU); g.fillStyle = C.cream; g.fill(); g.lineWidth = lw; g.strokeStyle = INK; g.stroke();
+      g.beginPath(); g.arc(x, y, S * 0.3, 0, TAU); g.strokeStyle = 'rgba(27,39,66,.3)'; g.lineWidth = lw * 0.6; g.stroke();
+      poly(g, [[x + S * 0.2, y - S * 0.26], [x + S * 0.07, y + S * 0.06], [x - S * 0.07, y - S * 0.06]], C.red, lw * 0.7);
+      poly(g, [[x - S * 0.2, y + S * 0.26], [x + S * 0.07, y + S * 0.06], [x - S * 0.07, y - S * 0.06]], '#fff', lw * 0.7);
+      break;
+    }
   }
 }
 function fishShape(g: G, x: number, y: number, s: number, col: string, lw: number) {
@@ -408,7 +441,7 @@ function fishShape(g: G, x: number, y: number, s: number, col: string, lw: numbe
 
 // ---------- 地图上的提示物 ----------
 /** 可收获的黄色定位针 */
-export function drawPin(g: G, x: number, y: number, TW: number, res: Res, t: number, full: boolean) {
+export function drawPin(g: G, x: number, y: number, TW: number, res: IconKind, t: number, full: boolean) {
   const s = TW * 0.22, b = Math.sin(t * 3) * s * 0.12;
   y += b;
   g.fillStyle = 'rgba(20,30,60,.25)'; g.beginPath(); g.ellipse(x, y + s * 1.55 - b, s * 0.3, s * 0.1, 0, 0, TAU); g.fill();
@@ -473,8 +506,261 @@ export function buildingURL(t: BType, px = 120) {
   const id = `b:${t}:${px}`;
   if (!cache.has(id)) {
     const cv = document.createElement('canvas'); cv.width = cv.height = px;
-    const tall = t === 'hq' ? 0.55 : t === 'salvage' || t === 'dock' ? 0.78 : 0.85;
+    const tall = t === 'hq' ? 0.55 : t === 'salvage' || t === 'dock' || t === 'harbor' ? 0.78 : 0.85;
     drawBuilding(cv.getContext('2d')!, t, px / 2, px * (t === 'hq' ? 0.8 : 0.68), px * tall, 2, 0.7);
+    cache.set(id, cv.toDataURL());
+  }
+  return cache.get(id)!;
+}
+
+// ---------- 漂流物 ----------
+/** 海上漂来的东西。reach：够得着（画一圈亮边提示可以点） */
+export function drawPickup(g: G, kind: PickKind, x: number, y: number, TW: number, seed: number, t: number, reach: boolean) {
+  const lw = Math.max(1.1, TW * 0.016);
+  y += Math.sin(t * 1.6 + seed) * TW * 0.018;
+  // 水波
+  g.fillStyle = 'rgba(255,255,255,.2)';
+  g.beginPath(); g.ellipse(x, y + TW * 0.04, TW * 0.2, TW * 0.075, 0, 0, TAU); g.fill();
+  if (reach) {
+    const p = (t * 0.9 + seed * 0.1) % 1;
+    g.strokeStyle = `rgba(255,255,255,${0.75 * (1 - p)})`; g.lineWidth = 2;
+    g.beginPath(); g.ellipse(x, y + TW * 0.04, TW * (0.2 + p * 0.12), TW * (0.075 + p * 0.045), 0, 0, TAU); g.stroke();
+  } else g.globalAlpha = 0.72;
+  switch (kind) {
+    case 'log': {
+      for (let i = 0; i < 2; i++) {
+        const lx = x - TW * 0.03 + i * TW * 0.035, ly = y - i * TW * 0.055;
+        g.beginPath(); g.roundRect(lx - TW * 0.15, ly - TW * 0.04, TW * 0.27, TW * 0.08, TW * 0.02);
+        g.fillStyle = i ? '#b07a45' : '#9b6a3b'; g.fill(); g.lineWidth = lw; g.strokeStyle = INK; g.stroke();
+        g.beginPath(); g.ellipse(lx + TW * 0.12, ly, TW * 0.03, TW * 0.04, 0, 0, TAU); g.fillStyle = '#f0c98b'; g.fill(); g.stroke();
+      }
+      line(g, [x - TW * 0.06, y - TW * 0.1], [x - TW * 0.08, y + TW * 0.04], '#e9dcc0', lw * 1.6);
+      break;
+    }
+    case 'crate': {
+      const top = box(g, x, y, TW, 0.25, TW * 0.11, '#c99a5e', '#9c6f3c', '#8a5f31', 0, 0, lw);
+      line(g, mid(top.L, top.T), mid(top.B, top.R), C.teal, lw * 2.2);
+      break;
+    }
+    case 'barrel': {
+      cyl(g, x, y, TW * 0.085, TW * 0.15, '#4f8fd0', '#8cc6ea', lw);
+      g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = lw * 1.3;
+      g.beginPath(); g.ellipse(x, y - TW * 0.06, TW * 0.085, TW * 0.042, 0, 0.15, Math.PI - 0.15); g.stroke();
+      break;
+    }
+    case 'cooler': {
+      box(g, x, y, TW, 0.25, TW * 0.085, '#f2f5f7', '#cfd8de', '#b9c4cc', 0, 0, lw);
+      box(g, x, y - TW * 0.085, TW, 0.27, TW * 0.03, C.teal, C.tealDeep, '#186a62', 0, 0, lw);
+      fish(g, x - TW * 0.055, y - TW * 0.01, TW * 0.075);
+      break;
+    }
+    case 'chest': {
+      const top = box(g, x, y, TW, 0.23, TW * 0.1, C.yellow, C.yellowDeep, '#b98600', 0, 0, lw);
+      line(g, mid(top.L, top.B), mid(top.T, top.R), INK, lw * 1.2);
+      const tw = 0.5 + Math.sin(t * 5 + seed) * 0.5;
+      g.fillStyle = `rgba(255,255,255,${0.5 + tw * 0.5})`;
+      const sx = x + TW * 0.09, sy = y - TW * 0.2, sr = TW * (0.03 + tw * 0.025);
+      g.beginPath(); g.moveTo(sx, sy - sr); g.lineTo(sx + sr * 0.3, sy - sr * 0.3); g.lineTo(sx + sr, sy); g.lineTo(sx + sr * 0.3, sy + sr * 0.3);
+      g.lineTo(sx, sy + sr); g.lineTo(sx - sr * 0.3, sy + sr * 0.3); g.lineTo(sx - sr, sy); g.lineTo(sx - sr * 0.3, sy - sr * 0.3); g.closePath(); g.fill();
+      break;
+    }
+    case 'bale': {
+      for (let i = 0; i < 3; i++) {
+        g.beginPath(); g.roundRect(x - TW * 0.12, y - TW * (0.02 + i * 0.055), TW * 0.24, TW * 0.065, TW * 0.02);
+        g.fillStyle = [C.red, '#e9dcc0', C.purple][i]; g.fill(); g.lineWidth = lw; g.strokeStyle = INK; g.stroke();
+      }
+      line(g, [x, y - TW * 0.17], [x, y + TW * 0.04], INK, lw);
+      break;
+    }
+    case 'castaway': {
+      // 趴在一块门板上招手
+      poly(g, dia(x, y, TW, 0.34), '#d9c9a0', lw);
+      const s = TW * 0.06, wave = Math.sin(t * 9 + seed);
+      line(g, [x + s * 0.4, y - s * 1.6], [x + s * (1.1 + wave * 0.3), y - s * 2.7], INK, s * 0.42);
+      line(g, [x + s * 0.4, y - s * 1.6], [x + s * (1.1 + wave * 0.3), y - s * 2.7], SKIN[seed % 4], s * 0.24);
+      g.beginPath(); g.roundRect(x - s * 0.5, y - s * 1.7, s, s * 1.2, s * 0.3);
+      g.fillStyle = TOP[seed % TOP.length]; g.fill(); g.lineWidth = 1.2; g.strokeStyle = INK; g.stroke();
+      g.beginPath(); g.arc(x, y - s * 2.1, s * 0.45, 0, TAU); g.fillStyle = SKIN[seed % 4]; g.fill(); g.stroke();
+      // SOS
+      const by = y - TW * 0.34 + Math.sin(t * 3 + seed) * 2, bw = TW * 0.3, bh = TW * 0.15;
+      g.beginPath(); g.roundRect(x - bw / 2, by - bh / 2, bw, bh, bh * 0.4); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 1.5; g.strokeStyle = INK; g.stroke();
+      g.fillStyle = C.red; g.font = `900 ${Math.round(bh * 0.68)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('SOS', x, by + 1);
+      break;
+    }
+  }
+  g.globalAlpha = 1;
+}
+
+// ---------- 队长 ----------
+export type LeaderPose = 'stand' | 'walk' | 'cast' | 'hammer';
+/** 玩家指挥的队长：比别人大一号，白帽子、救生衣，脚下有个黄圈。返回手的位置（拴绳子用） */
+export function drawLeader(g: G, x: number, y: number, TW: number, t: number, pose: LeaderPose, face: number): Pt {
+  const s = TW * 0.095;
+  const ph = t * 11;
+  const moving = pose === 'walk';
+  const bob = moving ? Math.abs(Math.sin(ph)) * s * 0.2 : 0;
+  // 脚下的圈
+  const pulse = 0.5 + Math.sin(t * 4) * 0.5;
+  g.fillStyle = 'rgba(20,30,60,.25)'; g.beginPath(); g.ellipse(x, y + s * 0.2, s * 0.8, s * 0.34, 0, 0, TAU); g.fill();
+  g.strokeStyle = `rgba(255,201,60,${0.65 + pulse * 0.35})`; g.lineWidth = Math.max(2, TW * 0.028);
+  g.beginPath(); g.ellipse(x, y + s * 0.2, s * (1.15 + pulse * 0.1), s * (0.5 + pulse * 0.04), 0, 0, TAU); g.stroke();
+  // 腿
+  const sw = moving ? Math.sin(ph) * s * 0.32 : 0;
+  for (const k of [-1, 1]) {
+    line(g, [x + k * s * 0.22, y - s * 0.6 - bob], [x + k * s * 0.22 + k * sw, y], INK, s * 0.44);
+    line(g, [x + k * s * 0.22, y - s * 0.6 - bob], [x + k * s * 0.22 + k * sw, y], C.navy, s * 0.27);
+  }
+  // 身子：橙色救生衣
+  g.beginPath(); g.roundRect(x - s * 0.52, y - s * 1.6 - bob, s * 1.04, s * 1.05, s * 0.3);
+  g.fillStyle = C.orange; g.fill(); g.lineWidth = 1.4; g.strokeStyle = INK; g.stroke();
+  g.fillStyle = C.yellow; g.fillRect(x - s * 0.5, y - s * 1.2 - bob, s, s * 0.16);
+  // 手
+  const sh: Pt = [x + face * s * 0.4, y - s * 1.35 - bob];
+  let hand: Pt = [sh[0] + face * s * 0.25, sh[1] + s * 0.55];
+  if (pose === 'cast') hand = [sh[0] + face * s * 0.75, sh[1] - s * 0.55];
+  if (pose === 'hammer') hand = [sh[0] + face * s * 0.7, sh[1] - s * (0.1 + Math.abs(Math.sin(t * 9)) * 0.7)];
+  line(g, sh, hand, INK, s * 0.42); line(g, sh, hand, '#f1c9a5', s * 0.24);
+  if (pose === 'hammer') {
+    g.fillStyle = C.steel; g.strokeStyle = INK; g.lineWidth = 1;
+    g.fillRect(hand[0] - s * 0.3, hand[1] - s * 0.5, s * 0.6, s * 0.3); g.strokeRect(hand[0] - s * 0.3, hand[1] - s * 0.5, s * 0.6, s * 0.3);
+  }
+  // 头和白帽子
+  g.lineWidth = 1.4; g.strokeStyle = INK;
+  g.beginPath(); g.arc(x, y - s * 2.02 - bob, s * 0.47, 0, TAU); g.fillStyle = '#f1c9a5'; g.fill(); g.stroke();
+  g.beginPath(); g.arc(x, y - s * 2.12 - bob, s * 0.5, Math.PI, 0); g.closePath(); g.fillStyle = C.white; g.fill(); g.stroke();
+  line(g, [x - s * 0.55, y - s * 2.12 - bob], [x + s * 0.55 + face * s * 0.2, y - s * 2.12 - bob], INK, s * 0.26);
+  line(g, [x - s * 0.5, y - s * 2.12 - bob], [x + s * 0.5 + face * s * 0.2, y - s * 2.12 - bob], C.navy, s * 0.14);
+  // 头顶的小箭头：这是你
+  const ay = y - s * 3.25 - bob + Math.sin(t * 4) * s * 0.15;
+  poly(g, [[x - s * 0.34, ay], [x + s * 0.34, ay], [x, ay + s * 0.42]], C.yellow, 1.4);
+  return hand;
+}
+
+/** 探索用的小帆船。crew：船上坐了几个人 */
+export function drawBoat(g: G, x: number, y: number, TW: number, t: number, crew: number, face: number, sailing: boolean) {
+  const lw = Math.max(1.2, TW * 0.018);
+  y += Math.sin(t * 1.8) * TW * 0.015;
+  const w = TW * 0.3, h = TW * 0.11;
+  if (sailing) { // 船尾的水花
+    g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2;
+    for (let i = 0; i < 2; i++) { const p = (t * 1.5 + i * 0.5) % 1; g.beginPath(); g.ellipse(x - face * w * (0.9 + p * 0.5), y + h * 0.5, w * 0.15 * (1 + p), h * 0.2 * (1 + p), 0, 0, TAU); g.globalAlpha = 1 - p; g.stroke(); }
+    g.globalAlpha = 1;
+  }
+  g.fillStyle = 'rgba(255,255,255,.2)'; g.beginPath(); g.ellipse(x, y + h * 0.75, w * 1.05, h * 0.5, 0, 0, TAU); g.fill();
+  // 船身
+  poly(g, [[x - w, y - h * 0.3], [x + w, y - h * 0.3], [x + w * 0.7, y + h * 0.7], [x - w * 0.7, y + h * 0.7]], '#b4743c', lw);
+  poly(g, [[x - w, y - h * 0.3], [x + w, y - h * 0.3], [x + w * 0.93, y + h * 0.02], [x - w * 0.93, y + h * 0.02]], C.red, lw);
+  // 桅杆和打了补丁的帆
+  const mx = x - face * w * 0.1;
+  line(g, [mx, y - h * 0.3], [mx, y - h * 3.3], INK, lw * 2); line(g, [mx, y - h * 0.3], [mx, y - h * 3.3], '#d9c9a0', lw);
+  const puff = sailing ? 0.75 + Math.sin(t * 3) * 0.06 : 0.35;
+  poly(g, [[mx, y - h * 3.1], [mx + face * w * puff, y - h * 1.9], [mx, y - h * 0.8]], C.cream, lw);
+  poly(g, [[mx + face * w * puff * 0.25, y - h * 2.2], [mx + face * w * puff * 0.55, y - h * 1.95], [mx + face * w * puff * 0.3, y - h * 1.5]], C.teal, 1);
+  // 船员
+  for (let i = 0; i < Math.min(crew, 4); i++) {
+    const px = x + face * w * 0.25 + (i - 1) * w * 0.3 * -face, py = y - h * 0.3;
+    g.beginPath(); g.arc(px, py - h * 0.42, h * 0.32, 0, TAU); g.fillStyle = SKIN[i % 4]; g.fill(); g.lineWidth = 1; g.strokeStyle = INK; g.stroke();
+    g.beginPath(); g.roundRect(px - h * 0.3, py - h * 0.15, h * 0.6, h * 0.35, h * 0.1); g.fillStyle = TOP[(i * 3) % TOP.length]; g.fill(); g.stroke();
+  }
+}
+
+/** 搬运中的小人头顶的一小包货 */
+export function drawCargo(g: G, res: Res, x: number, y: number, TW: number) {
+  const s = TW * 0.17;
+  g.beginPath(); g.arc(x, y, s * 0.62, 0, TAU); g.fillStyle = 'rgba(255,248,232,.95)'; g.fill(); g.lineWidth = 1.2; g.strokeStyle = INK; g.stroke();
+  drawIcon(g, res, x, y, s);
+}
+
+// ---------- 探索地点的小插图 ----------
+export function drawSite(g: G, art: SiteArt, px: number) {
+  const x = px / 2, y = px * 0.66, u = px, lw = Math.max(1.3, px * 0.02);
+  const water = () => { // 水线：盖住底部，像是泡在水里
+    g.fillStyle = 'rgba(63,113,178,.9)'; g.fillRect(0, y + u * 0.08, px, px);
+    g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 2; g.lineCap = 'round';
+    for (let i = 0; i < 4; i++) { const wx = u * (0.14 + i * 0.24); g.beginPath(); g.moveTo(wx - u * 0.06, y + u * 0.1); g.quadraticCurveTo(wx, y + u * 0.06, wx + u * 0.06, y + u * 0.1); g.stroke(); }
+  };
+  g.save();
+  switch (art) {
+    case 'boat': {
+      g.translate(x, y); g.rotate(-0.22); g.translate(-x, -y);
+      poly(g, [[x - u * 0.34, y - u * 0.12], [x + u * 0.36, y - u * 0.12], [x + u * 0.24, y + u * 0.12], [x - u * 0.26, y + u * 0.12]], '#4f7fb5', lw);
+      poly(g, [[x - u * 0.34, y - u * 0.12], [x + u * 0.36, y - u * 0.12], [x + u * 0.33, y - u * 0.05], [x - u * 0.31, y - u * 0.05]], C.white, lw);
+      box(g, x - u * 0.06, y - u * 0.12, u, 0.2, u * 0.16, C.cream, '#d6c7a8', '#c0b190', 0, 0, lw);
+      line(g, [x + u * 0.14, y - u * 0.12], [x + u * 0.2, y - u * 0.46], INK, lw * 2);
+      line(g, [x + u * 0.2, y - u * 0.46], [x + u * 0.32, y - u * 0.3], INK, lw);
+      break;
+    }
+    case 'boxes': {
+      const cols: [string, string, string][] = [[C.red, '#b23c2c', '#932f22'], [C.teal, C.tealDeep, '#186a62'], [C.yellow, C.yellowDeep, '#b98600']];
+      const at: [number, number, number][] = [[-0.2, -0.02, 0], [0.16, 0.02, 1], [-0.02, -0.2, 2]];
+      for (const [ox, oy, i] of at) box(g, x + u * ox, y + u * oy, u, 0.36, u * 0.17, ...cols[i], 0, 0, lw);
+      break;
+    }
+    case 'station': {
+      for (const ox of [-0.22, 0.22]) cyl(g, x + u * ox, y + u * 0.1, u * 0.035, u * 0.32, C.steel, '#dfe6ec', lw);
+      box(g, x, y - u * 0.22, u, 0.78, u * 0.07, C.red, '#b23c2c', '#932f22', 0, 0, lw);
+      g.fillStyle = C.white; g.fillRect(x - u * 0.1, y - u * 0.26, u * 0.2, u * 0.05);
+      break;
+    }
+    case 'roof': {
+      const top = box(g, x, y + u * 0.08, u, 0.84, u * 0.16, '#c9c2b4', '#a79f90', '#928a7c', 0, 0, lw);
+      cyl(g, x - u * 0.16, y - u * 0.12, u * 0.07, u * 0.13, '#5fa8d8', '#8cc6ea', lw);
+      box(g, x + u * 0.12, y - u * 0.1, u, 0.2, u * 0.1, C.teal, C.tealDeep, '#186a62', 0, 0, lw);
+      line(g, top.L, [top.L[0], top.L[1] - u * 0.18], INK, lw * 1.6);
+      poly(g, [[top.L[0], top.L[1] - u * 0.3], [top.L[0] + u * 0.24, top.L[1] - u * 0.3], [top.L[0] + u * 0.24, top.L[1] - u * 0.17], [top.L[0], top.L[1] - u * 0.17]], C.red, lw);
+      break;
+    }
+    case 'tower': {
+      g.translate(x, y); g.rotate(0.2); g.translate(-x, -y);
+      box(g, x, y + u * 0.2, u, 0.4, u * 0.66, '#aebfd0', '#8196ab', '#6d8298', 0, 0, lw);
+      g.fillStyle = C.navy;
+      for (let i = 0; i < 5; i++) for (let j = 0; j < 2; j++) g.fillRect(x + u * (0.03 + j * 0.08), y - u * (0.36 - i * 0.11) - j * u * 0.04, u * 0.05, u * 0.06);
+      for (let i = 0; i < 5; i++) for (let j = 0; j < 2; j++) g.fillRect(x - u * (0.08 + j * 0.08), y - u * (0.36 - i * 0.11) - j * u * 0.04, u * 0.05, u * 0.06);
+      break;
+    }
+    case 'rig': {
+      for (const [ox, oy] of [[-0.24, 0.02], [0.24, 0.02], [0, 0.12], [0, -0.08]]) cyl(g, x + u * ox, y + u * (0.1 + oy), u * 0.03, u * 0.26, C.rust, '#c47a4a', lw);
+      const top = box(g, x, y - u * 0.16, u, 0.8, u * 0.07, C.yellow, C.yellowDeep, '#b98600', 0, 0, lw);
+      const c0 = mid(mid(top.L, top.T), mid(top.B, top.R));
+      for (const k of [-1, 1]) line(g, [c0[0] + k * u * 0.1, c0[1]], [c0[0], c0[1] - u * 0.42], INK, lw * 1.8);
+      for (const k of [0.3, 0.6]) line(g, [c0[0] - u * 0.1 * (1 - k), c0[1] - u * 0.42 * k], [c0[0] + u * 0.1 * (1 - k), c0[1] - u * 0.42 * k], INK, lw);
+      break;
+    }
+    case 'liner': {
+      g.translate(x, y); g.rotate(-0.12); g.translate(-x, -y);
+      poly(g, [[x - u * 0.44, y - u * 0.1], [x + u * 0.46, y - u * 0.1], [x + u * 0.34, y + u * 0.14], [x - u * 0.38, y + u * 0.14]], C.navy, lw);
+      poly(g, [[x - u * 0.36, y - u * 0.24], [x + u * 0.3, y - u * 0.24], [x + u * 0.36, y - u * 0.1], [x - u * 0.4, y - u * 0.1]], C.white, lw);
+      for (const ox of [-0.12, 0.1]) cyl(g, x + u * ox, y - u * 0.24, u * 0.055, u * 0.17, C.red, '#f07b68', lw);
+      g.fillStyle = C.yellow; for (let i = 0; i < 6; i++) g.fillRect(x - u * 0.3 + i * u * 0.1, y - u * 0.19, u * 0.04, u * 0.04);
+      break;
+    }
+    case 'ruin': {
+      const hs: [number, number, number][] = [[-0.24, 0.02, 0.2], [0.02, -0.06, 0.34], [0.26, 0.04, 0.14]];
+      for (const [ox, oy, hh] of hs) box(g, x + u * ox, y + u * (0.2 + oy), u, 0.3, u * hh, '#8fa6b8', '#6f8496', '#5e7285', 0, 0, lw);
+      g.fillStyle = 'rgba(47,93,158,.55)'; g.fillRect(0, y - u * 0.16, px, px);
+      g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = 1.5;
+      for (const [bx, by, br] of [[0.3, 0.3, 0.025], [0.36, 0.2, 0.018], [0.7, 0.34, 0.022]]) { g.beginPath(); g.arc(u * bx, u * by, u * br, 0, TAU); g.stroke(); }
+      break;
+    }
+  }
+  g.restore();
+  if (art !== 'ruin') water();
+}
+export function siteURL(art: SiteArt, px = 112) {
+  const id = `s:${art}:${px}`;
+  if (!cache.has(id)) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = px;
+    drawSite(cv.getContext('2d')!, art, px);
+    cache.set(id, cv.toDataURL());
+  }
+  return cache.get(id)!;
+}
+export function boatURL(px = 96) {
+  const id = `boat:${px}`;
+  if (!cache.has(id)) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = px;
+    drawBoat(cv.getContext('2d')!, px / 2, px * 0.72, px * 1.35, 0.4, 2, 1, false);
     cache.set(id, cv.toDataURL());
   }
   return cache.get(id)!;

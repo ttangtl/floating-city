@@ -3,6 +3,7 @@
 export const GRID = 16;               // 海面是 GRID×GRID 的菱形格
 export const START_RAFT = { c0: 6, r0: 6, size: 4 }; // 开局的 4×4 木筏
 export const SAVE_KEY = 'floatcity-save-v1';
+export const SAVE_V = 2;              // 存档格式版本（v2：打捞、搬运、探索）
 export const OFFLINE_CAP = 2 * 3600;   // 离线收益最多算 2 小时
 
 export type Res = 'fish' | 'water' | 'wood' | 'scrap' | 'cloth' | 'metal' | 'meal';
@@ -19,7 +20,7 @@ export const RES: Record<Res, { name: string; value: number }> = {
 
 export type Cost = Partial<Record<Res | 'coins', number>>;
 
-export type BKind = 'hq' | 'house' | 'prod' | 'conv' | 'store' | 'care';
+export type BKind = 'hq' | 'house' | 'prod' | 'conv' | 'store' | 'care' | 'explore';
 
 export interface BuildingDef {
   name: string;
@@ -93,6 +94,11 @@ export const BUILDINGS = {
     kind: 'care', unlockHq: 3, cost: { coins: 150, cloth: 40, metal: 20 }, time: 35, workers: 1,
     morale: 8, max: () => 2,
   },
+  harbor: {
+    name: '探索码头', desc: '停着一条小船，可以派人出海，去搜被淹没的旧世界。要建在木筏边上',
+    kind: 'explore', unlockHq: 2, cost: { coins: 120, wood: 80, scrap: 40 }, time: 30, workers: 0,
+    max: () => 1,
+  },
 } satisfies Record<string, BuildingDef>;
 
 export type BType = keyof typeof BUILDINGS;
@@ -120,7 +126,7 @@ export const rateMult = (level: number) => 1 + 0.35 * (level - 1);
 /** 幸存者每分钟消耗 */
 export const EAT_PER_MIN = 0.4;   // 鱼餐
 export const DRINK_PER_MIN = 0.4; // 淡水
-export const ARRIVE_EVERY = 20;   // 有空床位且士气够时，每隔几秒来一个新幸存者
+export const ARRIVE_EVERY = 32;   // 有空床位且士气够时，每隔几秒来一个新幸存者
 export const START = {
   coins: 250,
   survivors: 5,
@@ -130,6 +136,99 @@ export const START = {
 /** 扩建木筏的花费：越扩越贵 */
 export const raftCost = (extra: number): Cost => ({ wood: 10 + extra * 3, coins: 10 + extra * 5 });
 
+// ---------- 海面打捞 ----------
+export type PickKind = 'log' | 'crate' | 'barrel' | 'cooler' | 'chest' | 'bale' | 'castaway';
+export const PICKUPS: Record<PickKind, { name: string; res?: Res | 'coins'; n?: [number, number]; weight: number; minHq?: number }> = {
+  log: { name: '漂流木', res: 'wood', n: [4, 7], weight: 30 },
+  crate: { name: '废品箱', res: 'scrap', n: [4, 7], weight: 28 },
+  barrel: { name: '淡水桶', res: 'water', n: [3, 6], weight: 13 },
+  cooler: { name: '保鲜箱', res: 'fish', n: [3, 6], weight: 13 },
+  chest: { name: '密封箱', res: 'coins', n: [18, 36], weight: 6 },
+  bale: { name: '布包', res: 'cloth', n: [2, 4], weight: 5, minHq: 2 },
+  castaway: { name: '落水的幸存者', weight: 0 }, // 单独按概率出现
+};
+export const HOOK_REACH = 3.4;                    // 钩子能够到离木筏几格远
+export const PICK_EVERY: [number, number] = [4.5, 8]; // 每隔几秒漂来一件
+export const PICK_MAX = 11;
+export const CASTAWAY_CHANCE = 0.16;              // 有空床位时，漂来的是落水者的概率
+export const PICK_HQ_BONUS = 0.2;                 // 指挥塔每高一级，打捞多拿两成
+export const DAY_LEN = 300;                       // 一昼夜多少秒（只影响光线和天数）
+
+// ---------- 出海探索 ----------
+export type SiteArt = 'boat' | 'boxes' | 'station' | 'roof' | 'tower' | 'rig' | 'liner' | 'ruin';
+export interface SiteDef {
+  name: string; desc: string; art: SiteArt;
+  hq: number;            // 指挥塔几级才敢去
+  crew: number;          // 带走几个人
+  time: number;          // 来回秒数
+  supplies: Cost;        // 路上吃喝
+  loot: Partial<Record<Res | 'coins', [number, number]>>;
+  trips: number;         // 去几趟算搜完
+  first: { reward: Cost; pop?: number; text: string }; // 搜完那一趟的额外收获
+  lines: string[];       // 每趟回来随机说一句
+}
+export const SITES: SiteDef[] = [
+  {
+    name: '搁浅的渔船', desc: '卡在礁石上的小渔船，离得最近', art: 'boat', hq: 2, crew: 2, time: 45,
+    supplies: { meal: 3, water: 3 },
+    loot: { fish: [15, 25], wood: [20, 35], scrap: [10, 20], coins: [20, 40] }, trips: 2,
+    first: { reward: { coins: 80, cloth: 10 }, pop: 1, text: '底舱里还躲着一个人。他说只要有口热饭，去哪都行。' },
+    lines: ['渔网里还缠着几条活蹦乱跳的鱼。', '甲板的木板一块块撬下来，都还结实。', '驾驶舱抽屉里翻出一小袋硬币。'],
+  },
+  {
+    name: '漂流的集装箱', desc: '货轮沉了，箱子还漂着，用缆绳串成一片', art: 'boxes', hq: 2, crew: 2, time: 70,
+    supplies: { meal: 4, water: 4 },
+    loot: { scrap: [30, 50], cloth: [8, 16], coins: [30, 60] }, trips: 3,
+    first: { reward: { coins: 120, metal: 15 }, text: '撬开最后一只箱子——整箱没拆封的工具。' },
+    lines: ['这一箱全是泡了水的衣服，晒干还能用。', '箱门锈死了，费了半天劲才撬开。', '有只箱子里住了一窝海鸟，只好绕过去。'],
+  },
+  {
+    name: '半沉的加油站', desc: '只剩顶棚露在水面上', art: 'station', hq: 3, crew: 3, time: 100,
+    supplies: { meal: 6, water: 6 },
+    loot: { metal: [10, 20], scrap: [30, 50], coins: [40, 70] }, trips: 3,
+    first: { reward: { coins: 160, metal: 30 }, text: '站长室的保险柜还锁着——现在不锁了。' },
+    lines: ['顶棚的铁皮拆下来好几张。', '潜下去摸到了一排货架，全是罐子。', '油早漏光了，铁管倒是能用。'],
+  },
+  {
+    name: '超市的屋顶', desc: '三层楼的超市，水刚好淹到屋顶边', art: 'roof', hq: 3, crew: 3, time: 130,
+    supplies: { meal: 6, water: 8 },
+    loot: { meal: [20, 35], water: [20, 35], cloth: [12, 22], coins: [50, 90] }, trips: 3,
+    first: { reward: { coins: 200, cloth: 30 }, pop: 2, text: '水箱后面有两个人，靠罐头撑到了现在。他们收拾东西的速度比谁都快。' },
+    lines: ['天窗下面那层还没全淹，罐头成箱地搬。', '找到一整排瓶装水。', '货架倒了一片，在底下扒拉出不少布料。'],
+  },
+  {
+    name: '倾斜的写字楼', desc: '歪着插在海里，上面二十层还干着', art: 'tower', hq: 4, crew: 4, time: 170,
+    supplies: { meal: 10, water: 10 },
+    loot: { metal: [20, 35], cloth: [15, 28], coins: [80, 140] }, trips: 4,
+    first: { reward: { coins: 300, metal: 50 }, pop: 2, text: '顶层会议室里有人用桌布拼了个 SOS。人还在。' },
+    lines: ['一层一层往上搜，窗框都拆了下来。', '电梯井里吊着根缆绳，正好拿走。', '有间办公室的地毯居然是干的。'],
+  },
+  {
+    name: '废弃的钻井平台', desc: '钢铁的孤岛，风一吹就嘎吱响', art: 'rig', hq: 5, crew: 5, time: 220,
+    supplies: { meal: 14, water: 14 },
+    loot: { metal: [40, 70], scrap: [60, 100], coins: [120, 200] }, trips: 4,
+    first: { reward: { coins: 450, metal: 80 }, text: '平台的备件库没人动过，整整齐齐。' },
+    lines: ['钢板太沉，一趟只能运这么多。', '吊机还能转，省了不少力气。', '生活区的柜子里全是工装。'],
+  },
+  {
+    name: '搁浅的邮轮', desc: '十二层甲板，像一座横躺着的城', art: 'liner', hq: 6, crew: 6, time: 280,
+    supplies: { meal: 18, water: 18 },
+    loot: { cloth: [40, 70], meal: [40, 60], coins: [200, 320] }, trips: 5,
+    first: { reward: { coins: 700, cloth: 80 }, pop: 4, text: '宴会厅里住着一小群人，守着最后一台发电机。他们决定跟你走。' },
+    lines: ['客房的床单窗帘拆了一船。', '厨房冷库早停了，干货还在。', '赌场的筹码没用，收银台里的倒是真钱。'],
+  },
+  {
+    name: '水下的旧城', desc: '退潮时能看见楼顶。得潜下去', art: 'ruin', hq: 7, crew: 8, time: 360,
+    supplies: { meal: 24, water: 24 },
+    loot: { metal: [60, 100], cloth: [30, 50], coins: [300, 500] }, trips: 5,
+    first: { reward: { coins: 1200, metal: 150 }, text: '地铁站的防水门后面，是一整间没进过水的仓库。' },
+    lines: ['潜了三次才摸清路。', '路牌还立着，字已经看不清了。', '带上来的东西都长了一层贝壳。'],
+  },
+];
+export const HARBOR_SPEED = 0.07;   // 码头每高一级，来回快 7%
+export const HARBOR_LOOT = 0.15;    // 码头每高一级，多带回 15%
+export const REPEAT_LOOT = 0.7;     // 搜完的地方再去，只剩七成
+
 // ---------- 主线任务 ----------
 export type QuestCheck =
   | { k: 'have'; t: BType; n: number }
@@ -137,31 +236,43 @@ export type QuestCheck =
   | { k: 'made'; res: Res; n: number }
   | { k: 'orders'; n: number }
   | { k: 'rafts'; n: number }
-  | { k: 'pop'; n: number };
+  | { k: 'pop'; n: number }
+  | { k: 'salvage'; n: number }
+  | { k: 'rescue'; n: number }
+  | { k: 'trips'; n: number }
+  | { k: 'site'; i: number };
 
 export interface Quest { text: string; check: QuestCheck; reward: Cost }
 
 export const QUESTS: Quest[] = [
+  { text: '点海上的漂流物，让队长捞 4 件', check: { k: 'salvage', n: 4 }, reward: { coins: 40, wood: 15 } },
   { text: '建造一座打捞站', check: { k: 'have', t: 'salvage', n: 1 }, reward: { coins: 60, wood: 20 } },
   { text: '建造一间厨房', check: { k: 'have', t: 'kitchen', n: 1 }, reward: { coins: 60, fish: 20 } },
   { text: '做出 10 份鱼餐', check: { k: 'made', res: 'meal', n: 10 }, reward: { coins: 80, water: 20 } },
   { text: '建造一座漂木站', check: { k: 'have', t: 'drift', n: 1 }, reward: { coins: 60, scrap: 20 } },
-  { text: '完成 2 个补给订单', check: { k: 'orders', n: 2 }, reward: { coins: 100, cloth: 10 } },
   { text: '再搭一顶帐篷', check: { k: 'have', t: 'tent', n: 2 }, reward: { coins: 80, wood: 30 } },
+  { text: '救起 1 名落水的幸存者', check: { k: 'rescue', n: 1 }, reward: { coins: 80, meal: 15 } },
+  { text: '完成 2 个补给订单', check: { k: 'orders', n: 2 }, reward: { coins: 100, cloth: 10 } },
   { text: '扩建 3 块木筏', check: { k: 'rafts', n: 3 }, reward: { coins: 100, wood: 30 } },
   { text: '指挥塔升到 2 级', check: { k: 'level', t: 'hq', n: 2 }, reward: { coins: 150, metal: 15 } },
+  { text: '建造探索码头', check: { k: 'have', t: 'harbor', n: 1 }, reward: { coins: 100, meal: 15, water: 15 } },
+  { text: '派船出海，完成 1 次探索', check: { k: 'trips', n: 1 }, reward: { coins: 120, wood: 40 } },
   { text: '建造一座熔炼炉', check: { k: 'have', t: 'smelter', n: 1 }, reward: { coins: 120, scrap: 40 } },
   { text: '建造一间织布坊', check: { k: 'have', t: 'loom', n: 1 }, reward: { coins: 120, scrap: 40 } },
   { text: '幸存者达到 15 人', check: { k: 'pop', n: 15 }, reward: { coins: 150, meal: 30 } },
+  { text: '把「搁浅的渔船」搜完', check: { k: 'site', i: 0 }, reward: { coins: 150, wood: 50 } },
   { text: '捕鱼台升到 3 级', check: { k: 'level', t: 'dock', n: 3 }, reward: { coins: 150, wood: 40 } },
   { text: '建造一座仓库', check: { k: 'have', t: 'storage', n: 1 }, reward: { coins: 150, metal: 20 } },
   { text: '完成 10 个补给订单', check: { k: 'orders', n: 10 }, reward: { coins: 250, cloth: 30 } },
   { text: '指挥塔升到 3 级', check: { k: 'level', t: 'hq', n: 3 }, reward: { coins: 300, metal: 30 } },
   { text: '建造一座医疗站', check: { k: 'have', t: 'clinic', n: 1 }, reward: { coins: 250, cloth: 30 } },
+  { text: '累计打捞 60 件漂流物', check: { k: 'salvage', n: 60 }, reward: { coins: 300, scrap: 60 } },
+  { text: '把「半沉的加油站」搜完', check: { k: 'site', i: 2 }, reward: { coins: 300, metal: 40 } },
   { text: '海水提取厂升到 4 级', check: { k: 'level', t: 'desal', n: 4 }, reward: { coins: 300, scrap: 60 } },
   { text: '幸存者达到 30 人', check: { k: 'pop', n: 30 }, reward: { coins: 400, meal: 60 } },
   { text: '扩建 12 块木筏', check: { k: 'rafts', n: 12 }, reward: { coins: 400, wood: 80 } },
   { text: '指挥塔升到 4 级', check: { k: 'level', t: 'hq', n: 4 }, reward: { coins: 500, metal: 50 } },
+  { text: '完成 12 次探索', check: { k: 'trips', n: 12 }, reward: { coins: 500, cloth: 50 } },
   { text: '完成 30 个补给订单', check: { k: 'orders', n: 30 }, reward: { coins: 600, cloth: 50 } },
   { text: '幸存者达到 50 人', check: { k: 'pop', n: 50 }, reward: { coins: 800, meal: 100 } },
   { text: '指挥塔升到 5 级', check: { k: 'level', t: 'hq', n: 5 }, reward: { coins: 1000, metal: 80 } },
